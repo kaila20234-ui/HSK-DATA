@@ -38,6 +38,7 @@ class AppSize {
   static const double loadingDescriptionHeight = 14;
   static const double loadingButtonHeight = 54;
   static const double avatarRadius = 34;
+  static const double profileAvatarRadius = 48;
   static const double profileOptionIcon = 32;
   static const double servicePlanIcon = 42;
   static const double walletSummaryDivider = 50;

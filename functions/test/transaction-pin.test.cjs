@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const {
+  changeTransactionPinData,
   makeTransactionPinRecord,
+  storeTransactionPinData,
   verifyTransactionPinData,
 } = require("../lib/transaction-pin.js");
 
@@ -9,6 +11,7 @@ class MemoryPinStore {
   constructor(user) {
     this.user = structuredClone(user);
     this.pending = Promise.resolve();
+    this.auditEvents = [];
   }
 
   async runTransaction(action) {
@@ -21,6 +24,7 @@ class MemoryPinStore {
     try {
       const working = structuredClone(this.user);
       const changes = {};
+      const auditEvents = [];
       const result = await action({
         async get() {
           return working;
@@ -28,8 +32,12 @@ class MemoryPinStore {
         merge(_uid, values) {
           Object.assign(changes, values);
         },
+        audit(event, result) {
+          auditEvents.push({ event, result });
+        },
       });
       this.user = { ...working, ...changes };
+      this.auditEvents.push(...auditEvents);
       return result;
     } finally {
       release();
@@ -62,6 +70,9 @@ test("five wrong attempts lock verification for 15 minutes", async () => {
   );
   assert.equal(store.user.transactionPinFailedAttempts, 5);
   assert.equal(store.user.transactionPinLockedUntil, now + 15 * 60 * 1000);
+  assert.deepEqual(store.auditEvents, [
+    { event: "pin_lockout", result: "verification" },
+  ]);
 });
 
 test("lock expires and permits another verification attempt", async () => {
@@ -135,5 +146,84 @@ test("successful legacy SHA-256 verification upgrades to scrypt", async () => {
     { valid: true },
   );
   assert.equal(store.user.transactionPin.version, "scrypt-v1");
+  assert.deepEqual(store.auditEvents, [
+    { event: "pin_changed", result: "legacy_hash_upgraded" },
+  ]);
   assert.notEqual(store.user.transactionPin.hash, hash);
+});
+
+test("setting a PIN succeeds only when none exists", async () => {
+  const store = new MemoryPinStore({});
+  await storeTransactionPinData(store, "uid", "2468");
+
+  assert.equal(store.user.transactionPin.version, "scrypt-v1");
+  assert.deepEqual(store.auditEvents, [
+    { event: "pin_changed", result: "created" },
+  ]);
+  assert.deepEqual(
+    await verifyTransactionPinData(store, "uid", "2468"),
+    { valid: true },
+  );
+});
+
+test("setting a PIN is refused when one already exists", async () => {
+  const store = new MemoryPinStore({
+    transactionPin: makeTransactionPinRecord("2468"),
+  });
+
+  await assert.rejects(
+    storeTransactionPinData(store, "uid", "1357"),
+    (error) => error.code === "failed-precondition",
+  );
+  assert.deepEqual(
+    await verifyTransactionPinData(store, "uid", "2468"),
+    { valid: true },
+  );
+});
+
+test("wrong current PIN during change increments lockout attempts", async () => {
+  const store = new MemoryPinStore({
+    transactionPin: makeTransactionPinRecord("2468"),
+  });
+  let now = 1_800_000_000_000;
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    assert.deepEqual(
+      await changeTransactionPinData(
+        store,
+        "uid",
+        "0000",
+        "1357",
+        () => now,
+      ),
+      { valid: false },
+    );
+  }
+  await assert.rejects(
+    changeTransactionPinData(store, "uid", "0000", "1357", () => now),
+    isPinLockError,
+  );
+  assert.equal(store.user.transactionPinFailedAttempts, 5);
+  assert.deepEqual(store.auditEvents, [
+    { event: "pin_lockout", result: "change_verification" },
+  ]);
+});
+
+test("changing with the current PIN stores the new PIN", async () => {
+  const store = new MemoryPinStore({
+    transactionPin: makeTransactionPinRecord("2468"),
+  });
+
+  assert.deepEqual(
+    await changeTransactionPinData(store, "uid", "2468", "1357"),
+    { valid: true },
+  );
+  assert.equal(store.user.transactionPin.version, "scrypt-v1");
+  assert.deepEqual(
+    await verifyTransactionPinData(store, "uid", "1357"),
+    { valid: true },
+  );
+  assert.deepEqual(store.auditEvents, [
+    { event: "pin_changed", result: "updated" },
+  ]);
 });

@@ -21,13 +21,62 @@ The Android launcher label is **HSK-DATA**.
 The Dart package is `hsk_data`, and the Android application ID is
 `com.hskdata.mobile`.
 
+### Configure a real Firebase project
+
+Copy the template to the ignored local configuration file, then replace every
+`YOUR_...` value with the Android app values from Firebase Console, including
+the real project ID. Do not commit the local file. `.firebaserc` and
+`lib/firebase_options.local.json` are ignored by Git.
+
+```powershell
+Copy-Item .\firebase_options.example.json .\lib\firebase_options.local.json
+```
+
+Run and build in real Firebase mode with no emulator or development flags:
+
+```powershell
+flutter run -d <DEVICE_ID> --dart-define-from-file=lib/firebase_options.local.json
+flutter build apk --release --dart-define-from-file=lib/firebase_options.local.json
+```
+
+`FIREBASE_PROJECT_ID` and `FIREBASE_STORAGE_BUCKET` have no real-mode defaults.
+The demo project and bucket are used only when `USE_FIREBASE_EMULATORS=true`.
+The Firebase API key and app identifiers are loaded from the local compile-time
+configuration, never embedded as real-project values in Dart source.
+
+## App language
+
+English, Hausa, Yoruba, and Igbo are available from **Profile > Preferences >
+Language**. The selected language is saved on the device and applied
+immediately. Flutter localization sources are in `lib/l10n/`; regenerate the
+Dart localization classes after editing an ARB file with:
+
+```powershell
+flutter gen-l10n
+```
+
+Hausa, Yoruba, and Igbo strings are machine-translated and require review by
+native speakers before production.
+
+## Customer sign-in
+
+Customers verify their phone by SMS when creating an account and immediately
+set a password. Returning customers sign in with phone number and password;
+Firebase keeps their session on the device so reopening the app does not send
+an SMS. If a customer forgets the password, they can choose **Verify by SMS**
+and reset it after proving they control the phone number. Passwords are stored
+as salted hashes by Cloud Functions, not as plaintext or in the client. Five
+incorrect password attempts lock sign-in for 15 minutes.
+
 ## Local Firebase emulator development
 
-The Firebase emulators let the app test phone sign-in and server-side account
-creation locally. They do not send real SMS or move real money.
+The Firebase emulators let the app test phone sign-in, server-side account
+creation, profile photos, and wallet flows locally. They do not send real SMS
+or move real money.
 
 The emulator ports are configured in `firebase.json`, including Authentication
-on `9099`. In PowerShell, start the emulators from the project root:
+on `9099` and Storage on `9199`. In PowerShell, start the emulators from the
+project root:
 
 ```powershell
 .\scripts\emulators.ps1
@@ -92,7 +141,140 @@ terminal/UI; they are not delivered to a real phone. Use `adb reverse` for an
 Android Studio emulator too, replacing the device ID with its ID from
 `flutter devices`.
 
+### Test profile photo storage
+
+The emulator script starts Storage with the owner-only rules in `storage.rules`.
+Sign in using Dev sign-in or phone sign-in, open **Profile**, choose **Edit
+profile photo**, and upload an image. The saved photo should appear after
+leaving and reopening Profile. Remove it and confirm the avatar returns to its
+initials. The Storage Emulator UI is available at
+`http://127.0.0.1:4000/storage`.
+
+Only JPEG, PNG, and WebP images up to 5 MiB are accepted. The Flutter client
+checks the image bytes and size, and Storage rules independently enforce the
+owner, content-type, and size restrictions.
+
+### Seed and test wallet transactions
+
+With the emulators running, seed the catalog from the repository root. The
+seed script refuses to run unless the Firestore emulator host is set:
+
+```powershell
+$env:FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080"
+$env:GCLOUD_PROJECT = "demo-hsk-data"
+npm --prefix functions run seed:catalog
+```
+
+The default server-side mock provider succeeds for ordinary destinations,
+returns a confirmed failure for a phone/account destination ending in `0000`,
+and leaves a destination ending in `9999` pending for reconciliation testing.
+It is restricted to the Functions emulator. Production purchases and internal
+transfers fail with a clear "Service not available yet" response until real
+fulfilment is configured.
+Test funding is DEV ONLY, works only in the Functions emulator, and credits a
+fixed ₦1,000 per call.
+
+Run the callable integration tests while Auth, Firestore, and Functions
+emulators are running:
+
+```powershell
+$env:RUN_WALLET_EMULATOR_TESTS = "true"
+npm --prefix functions run test:emulator
+Remove-Item Env:RUN_WALLET_EMULATOR_TESTS
+```
+
+The emulator test suite creates isolated email/password users and verifies
+catalog/wallet reads, authoritative catalog pricing, idempotency, refunds,
+pending transactions, transfer double-entry, self-transfer rejection, and
+concurrent purchase balance protection. It also verifies support report
+storage, authentication-derived ownership, input validation, and the hourly
+submission limit. It refuses non-loopback emulator hosts.
+
+The Functions backend also has admin-only callables for listing data-plan
+prices, setting each plan's regular and shared special price in kobo, and
+listing/searching users and marking an existing user as a special account.
+The Flutter web admin portal is built separately from the customer app:
+
+```powershell
+flutter build web -t lib/admin_main.dart --base-href /admin/ `
+  -o build/admin-web `
+  --dart-define-from-file=lib/firebase_options.local.json
+```
+
+Configure a Firebase **Web app** in the project and add the admin site's host
+to Firebase Authentication's authorized domains. The admin portal uses
+email OTP and does not send Firebase phone-auth SMS messages. Admin accounts
+must have an email address marked verified in Firebase Authentication.
+Set `FIREBASE_WEB_APP_ID`, `FIREBASE_AUTH_DOMAIN`, and a Firebase App Check
+reCAPTCHA v3 site key in the ignored local options file. App Check must be
+configured for the Web app before production use.
+
+Configure SMTP credentials in Firebase Secret Manager; do not put these in
+the Flutter app, Dart defines, or source control:
+
+```powershell
+firebase functions:secrets:set ADMIN_SMTP_HOST
+firebase functions:secrets:set ADMIN_SMTP_PORT
+firebase functions:secrets:set ADMIN_SMTP_USER
+firebase functions:secrets:set ADMIN_SMTP_PASSWORD
+firebase functions:secrets:set ADMIN_SMTP_FROM
+firebase functions:secrets:set ADMIN_OTP_HASH_SECRET
+```
+
+Use a randomly generated `ADMIN_OTP_HASH_SECRET` of at least 32 characters.
+After setting or rotating secrets, deploy the Functions that use them. Codes
+expire after five minutes, have at most five verification attempts, and are
+limited to five emails per admin per hour with a one-minute resend cooldown.
+The Functions emulator returns a local-only test code in its response instead
+of sending SMTP mail.
+
+The initial administrator must be granted by a trusted operator using
+Application Default Credentials, not from the portal:
+
+```powershell
+gcloud auth application-default login
+npm --prefix functions run set-admin-claim -- --project <PROJECT_ID> `
+  --uid <FIREBASE_AUTH_USER_ID> --action grant --confirm
+```
+
+Use `--action revoke` to remove administrator access. The script preserves
+other custom claims and refuses to run when emulator environment variables are
+set. After changing a claim, sign out and back in to refresh the ID token.
+
+The portal signs in with a one-time email code and requires a verified email
+and the `admin: true` Firebase Auth custom claim. Data purchases use the
+server-selected price and retain the charged amount in the transaction record.
+Price changes and special-account changes are audited; the web interface never
+has direct Firestore access.
+
+Support contact details are centralized in `lib/data/support_config.dart`.
+Signed-in users can send a problem report from **Profile > Help & support**;
+Functions stores it in `supportRequests` and permits at most three reports per
+user in a rolling hourly window. The `supportRateLimits/{uid}` collection is
+server-managed and remains inaccessible to clients under the deny-all Firestore
+rules.
+
 ## Requirements before live launch
+
+Cloud Functions are configured for Node.js 22 and the `us-central1` region.
+The mock service provider has no required secrets and `WALLET_PROVIDER` is
+optional (defaults to `mock`); SMTP secrets are required to enable production
+admin email OTP.
+airtime, data, electricity, and TV purchases are refused outside the emulator
+until a live provider adapter is implemented and configured. Internal
+HSK-DATA-to-HSK-DATA transfers use atomic ledger entries and do not depend on
+that provider, but they are not bank payouts. `FUNCTIONS_EMULATOR` is managed
+by Firebase and should not be set manually in production.
+
+There is currently no production wallet-funding flow. New wallets start at
+zero balance, so users cannot practically make internal transfers until a
+legitimate funding integration is implemented.
+
+`reconcileProcessingTransactions` is a Functions v2 scheduled function
+configured to run every five minutes. When deployed, Firebase provisions its
+Cloud Scheduler job in `us-central1`; the project must have Cloud Scheduler
+enabled and billing configured. This has not been deployed or verified in the
+Firebase Console.
 
 Create the provider accounts before enabling real services:
 
@@ -108,19 +290,103 @@ Create the provider accounts before enabling real services:
    From PowerShell, run `Set-Location android; .\gradlew signingReport`.
 5. Copy `firebase_options.example.json` to the ignored local file
    `firebase_options.local.json`. Replace its values with the Android Firebase
-   app's API key, app ID, sender ID, and project ID. These are Firebase app
-   configuration values, not provider payment secrets.
-6. In the Firebase console, enable App Check for the Android app. Run the
-   debug app once and register its printed App Check debug token in the Firebase
-   console. Production builds use Play Integrity.
-7. Create a Cloud Firestore database. Client Firestore access is denied by
-   default; account records are created only by trusted server code.
-8. Install the Firebase CLI, sign in, select your Firebase project with
-   `firebase use --add`, then deploy from the project root:
+   app's API key, app ID, sender ID, project ID, and the Firebase Storage
+   bucket name. These are Firebase app configuration values, not provider
+   payment secrets.
+6. Enable App Check for the Android app in the Firebase console. To test the
+   real project from a debug build (without `USE_FIREBASE_EMULATORS`), run:
 
    ```powershell
-   firebase deploy --only firestore:rules,functions
+   flutter run -d <DEVICE_ID> --dart-define-from-file=lib/firebase_options.local.json
    ```
+
+   The Android debug provider prints a message containing **“Enter this debug
+   secret into the allow list”** and the token. It appears in the `flutter run`
+   output; if needed, view Android logs in another PowerShell window:
+
+   ```powershell
+   adb -s <DEVICE_ID> logcat -s DebugAppCheckProvider
+   ```
+
+   In Firebase Console, open **App Check** for the real project, select the
+   registered Android app (`com.hskdata.mobile`), open **Manage debug tokens**,
+   and add the token. Treat it as a credential: do not commit it or share it.
+   Restart the debug app, sign in, and call an authenticated Function such as
+   `getProfile`. A successful callable response verifies the debug token is
+   accepted; App Check request metrics may take time to update. Emulator runs
+   skip App Check and do not validate this real-project path. Release builds
+   use Play Integrity and require a properly registered Android app and
+   signing certificate; do not ship a debug build or debug token.
+7. Create a Cloud Firestore database. Client Firestore access is denied by
+   default; account records are created only by trusted server code.
+8. Install the Firebase CLI. Review and test the exact release source before
+   deployment. From the repository root, when explicitly ready to deploy,
+   run the following commands in order. Replace the project ID prompt with the
+   real project ID; do not use `demo-hsk-data`.
+
+   ```powershell
+   $projectId = Read-Host "Enter the real Firebase project ID"
+   if ([string]::IsNullOrWhiteSpace($projectId) -or $projectId -eq "demo-hsk-data") {
+     throw "Enter the real Firebase project ID, not the emulator project."
+   }
+
+   firebase login
+   if ($LASTEXITCODE -ne 0) { throw "Firebase login failed." }
+
+   firebase use $projectId
+   if ($LASTEXITCODE -ne 0) { throw "Could not select Firebase project $projectId." }
+   firebase use
+
+   npm --prefix functions run build
+   if ($LASTEXITCODE -ne 0) { throw "Functions build failed." }
+   npm --prefix functions run lint
+   if ($LASTEXITCODE -ne 0) { throw "Functions lint failed." }
+   npm --prefix functions test
+   if ($LASTEXITCODE -ne 0) { throw "Functions tests failed." }
+
+   firebase deploy --only firestore:rules,firestore:indexes --project $projectId
+   if ($LASTEXITCODE -ne 0) { throw "Firestore rules/index deployment failed; do not continue." }
+   ```
+
+   Verify the deployed Firestore rules and indexes in Firebase Console before
+   continuing. Confirm the `customerPasswordSignInLimits.expiresAt` TTL policy
+   is enabled so hashed sign-in rate-limit records are automatically removed.
+   Then deploy Functions:
+
+   ```powershell
+   firebase deploy --only functions --project $projectId
+   if ($LASTEXITCODE -ne 0) { throw "Functions deployment failed." }
+   ```
+
+   The app also uses Cloud Storage for profile photos. After checking the
+   Firestore and Functions deployment, deploy its owner-only rules separately:
+
+   ```powershell
+   firebase deploy --only storage --project $projectId
+   if ($LASTEXITCODE -ne 0) { throw "Storage rules deployment failed." }
+   ```
+
+   Check callable exports under **Firebase Console > Build > Functions** in
+   `us-central1`. The expected callables are `getPaymentSetupStatus`,
+   `ensureAccountProfile`, `getWalletSummary`, `listTransactions`, `getCatalog`,
+   `storeTransactionPin`, `registerFcmToken`, `unregisterFcmToken`,
+   `updateNotificationPreferences`, `submitSupportReport`, `createPurchase`,
+   `lookupRecipient`, `createTransfer`, `devCreditWallet`,
+   `hasTransactionPinStored`, `verifyTransactionPin`, `changeTransactionPin`,
+   `deleteAccount`, `getProfile`, and `updateProfile`. Also verify
+   `reconcileProcessingTransactions` appears as a scheduled function and its
+   five-minute job appears in **Google Cloud Console > Cloud Scheduler**.
+
+   **Rollback:** For Firestore rules, restore the last known-good rules release
+   in Firebase Console or restore the reviewed prior `firestore.rules` from
+   version control and redeploy `firestore:rules`. For indexes, restore the
+   previous `firestore.indexes.json` definition and deploy
+   `firestore:indexes`; allow index builds/deletions to finish and verify their
+   state in the Console. For Functions or Storage rules, restore the last
+   known-good source/configuration from its release revision and redeploy the
+   corresponding target (`functions` or `storage`). Keep the prior release
+   revision available before deployment; do not assume a Firestore index
+   rollback is immediate or that deleting an index completes instantly.
 
 9. Store all VTpass, payment processor, and virtual-account credentials as
    Firebase Functions secrets. Never put provider secrets in Flutter, source
@@ -133,6 +399,59 @@ Create the provider accounts before enabling real services:
    ```powershell
    flutter run -d 112173741I035382 --dart-define-from-file=firebase_options.local.json
    ```
+
+## Manual real-phone smoke test
+
+Run this only after the real Firebase project, Firestore database, Functions,
+Firestore rules/indexes, Storage rules, and App Check debug token are prepared.
+Use a debug build configured for the real project; do not set
+`USE_FIREBASE_EMULATORS` or `SKIP_AUTH_FOR_DEV`. The Firebase Console must have
+Phone Authentication enabled and the test phone number configured as an
+allowed test number (with its configured test verification code). Do not use a
+real person's phone number without their authorization.
+
+From the repository root, install/run the debug app:
+
+```powershell
+flutter run -d <DEVICE_ID> --dart-define-from-file=lib/firebase_options.local.json
+```
+
+Checklist:
+
+- [ ] Confirm the app connects to the real project, not an emulator. Use the
+  Firebase Authentication, Firestore, and Functions consoles to verify that
+  the signed-in account and callable requests appear under the intended
+  project.
+- [ ] Sign in with the Firebase test phone number and its configured test
+  verification code. Expect the phone-verification flow to complete without
+  sending a real SMS for a Firebase test number.
+- [ ] For a new user, confirm the account-ready screen appears and **Continue**
+  opens the signed-in app. `ensureAccountProfile` should provision the profile
+  and zero-balance wallet on the server.
+- [ ] Open **Profile > Security**, create a four-digit transaction PIN, and
+  confirm the success message. Do not record or share the PIN.
+- [ ] Open **Profile > Personal details**, edit an allowed field, save it, and
+  confirm the saved value persists after leaving and reopening the screen.
+- [ ] Check the wallet balance and confirm it remains unchanged during this
+  smoke test. Wallet funding is not configured.
+- [ ] If an active catalog item is available, open an airtime or data purchase,
+  review it, enter the transaction PIN, and confirm the callable returns
+  **“Service not available yet”**. Confirm no success receipt is shown and
+  the wallet balance is unchanged. Repeat with a transfer if recipient test
+  data is available.
+- [ ] Verify in Functions logs or the callable response that
+  `getPaymentSetupStatus` reports `transactionsEnabled: false` with the mock
+  provider. Confirm no purchase/transfer debit, ledger entry, or transaction
+  was created by the refused request.
+- [ ] Sign out, then sign back in and verify the saved profile and PIN status
+  remain available.
+
+**Current UI behavior:** purchase forms and their review/PIN steps are not
+pre-disabled by `getPaymentSetupStatus`. The server refuses the request after
+PIN submission, before wallet mutation, with the message above. This checklist
+verifies that server-side safety behavior; it does not claim the buttons
+already show an unavailable state before the user enters the flow. If that
+earlier visual block is required, it needs a separate client UI change.
 
 Without Firebase and provider configuration, the app stays on its setup screen
 and does not expose sample payment flows. To inspect the static UI during

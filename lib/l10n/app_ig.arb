@@ -1,0 +1,78 @@
+{
+  "@@locale": "ig",
+  "homeTab": "Ụlọ",
+  "activityTab": "Ọrụ",
+  "walletTab": "Akpa ego",
+  "profileTab": "Profaịlụ",
+  "goodMorning": "Ụtụtụ ọma",
+  "goodAfternoon": "Ehihie ọma",
+  "goodEvening": "Mgbede ọma",
+  "helloUser": "Ndewo, {name} 👋",
+  "@helloUser": {
+    "description": "Machine-translated; human review required.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "quickActions": "Omume ngwa ngwa",
+  "whatNeedToday": "Gịnị ka ị chọrọ taa?",
+  "recentActivity": "Ọrụ ndị mere nso nso a",
+  "seeAll": "Lee ha niile",
+  "walletTitle": "Akpa ego gị",
+  "walletSubtitle": "Nchịkọta dị mfe gbasara akpa ego gị.",
+  "moneyIn": "Ego batara",
+  "moneyOut": "Ego pụrụ",
+  "noTransactions": "Enweghị azụmahịa ugbu a.",
+  "activityTitle": "Ọrụ",
+  "activitySubtitle": "Mmegharị ego gị niile n'otu ebe.",
+  "filterAll": "Ha niile",
+  "filterSuccessful": "Gaara nke ọma",
+  "filterPending": "Na-eche",
+  "filterFailed": "Adaghị",
+  "filterReversed": "Eweghachiri",
+  "filterUnderReview": "A na-enyocha",
+  "loadMore": "Bubata ọzọ",
+  "loading": "Na-ebubata…",
+  "noFilteredActivity": "Enweghị ọrụ {filter}",
+  "@noFilteredActivity": {
+    "description": "Machine-translated; human review required.",
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "sampleTransactionsPreview": "Azụmahịa ihe atụ bụ naanị maka nlele.",
+  "tryAnotherFilter": "Nwaa nzacha ọzọ ka ị hụ ihe atụ ọrụ gị.",
+  "transactionsWillAppear": "Azụmahịa gị ga-apụta ebe a.",
+  "profileSubtitle": "Nkọwa akaụntụ HSK-DATA gị.",
+  "accountSection": "AKỤỌNTỤ",
+  "personalDetails": "Nkọwa nkeonwe",
+  "manageAccountInformation": "Jikwaa ozi akaụntụ gị",
+  "security": "Nchekwa",
+  "pinBiometricsSignin": "PIN, njirimara ahụ na nbanye",
+  "notifications": "Ọkwa ozi",
+  "chooseNotifications": "Họrọ ihe ị chọrọ ịnata",
+  "supportSection": "ENYEMAKA",
+  "helpSupport": "Enyemaka na nkwado",
+  "findAnswers": "Chọta azịza ma ọ bụ kpọtụrụ anyị",
+  "preferencesSection": "IHE Ị HỌRỌ",
+  "preferencesLabel": "Ntọala nhọrọ",
+  "themeLanguagePrivacy": "Isiokwu, asụsụ na nzuzo",
+  "signOut": "Pụọ",
+  "appearanceSection": "ỌDỊDỊ",
+  "theme": "Isiokwu",
+  "language": "Asụsụ",
+  "languageReviewNotice": "Igwe kọmputa sụgharịrị ụfọdụ ederede; onye maara asụsụ nke ọma kwesịrị inyocha ha.",
+  "englishLanguage": "Bekee",
+  "hausaLanguage": "Hausa",
+  "yorubaLanguage": "Yorùbá",
+  "igboLanguage": "Igbo",
+  "privacySection": "NZUZO",
+  "hideBalance": "Zoo ego dị na akaụntụ na ndabara",
+  "reduceVisualEffects": "Belata mmetụta anya",
+  "couldNotSaveLanguage": "Enweghị ike ichekwa nhọrọ asụsụ.",
+  "couldNotLoadPreferences": "Enweghị ike imepe ntọala nhọrọ."
+}

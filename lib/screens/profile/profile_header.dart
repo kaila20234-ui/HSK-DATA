@@ -4,13 +4,13 @@ class ProfileHeader extends StatefulWidget {
   const ProfileHeader({
     required this.displayName,
     required this.accountNumber,
-    required this.photoRepository,
+    required this.photoController,
     super.key,
   });
 
   final String displayName;
   final String accountNumber;
-  final ProfilePhotoRepository photoRepository;
+  final ProfilePhotoController photoController;
 
   @override
   State<ProfileHeader> createState() => _ProfileHeaderState();
@@ -18,28 +18,44 @@ class ProfileHeader extends StatefulWidget {
 
 class _ProfileHeaderState extends State<ProfileHeader> {
   final ImagePicker _imagePicker = ImagePicker();
-  String? _photoPath;
-  bool _loadingPhoto = true;
   bool _working = false;
 
   @override
   void initState() {
     super.initState();
-    _loadPhoto();
+    widget.photoController.addListener(_handlePhotoChanged);
   }
 
-  Future<void> _loadPhoto() async {
+  @override
+  void didUpdateWidget(covariant ProfileHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.photoController != widget.photoController) {
+      oldWidget.photoController.removeListener(_handlePhotoChanged);
+      widget.photoController.addListener(_handlePhotoChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.photoController.removeListener(_handlePhotoChanged);
+    super.dispose();
+  }
+
+  void _handlePhotoChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _retryPhotoLoad() async {
     try {
-      final path = await widget.photoRepository.loadPhotoPath();
-      if (mounted) setState(() => _photoPath = path);
+      await widget.photoController.load();
+    } on FirebaseException catch (error) {
+      _showMessage('Could not load your profile photo: ${error.message}');
     } on MissingPluginException catch (error) {
       _showMessage('Profile photos are unavailable: ${error.message}');
     } on PlatformException catch (error) {
       _showMessage('Could not load your profile photo: ${error.message}');
     } on FileSystemException catch (error) {
       _showMessage('Could not load your profile photo: ${error.message}');
-    } finally {
-      if (mounted) setState(() => _loadingPhoto = false);
     }
   }
 
@@ -122,10 +138,11 @@ class _ProfileHeaderState extends State<ProfileHeader> {
       );
       if (cropped == null || !mounted) return;
 
-      final savedPath = await widget.photoRepository.savePhoto(cropped.path);
+      await widget.photoController.savePhoto(cropped.path);
       if (!mounted) return;
-      setState(() => _photoPath = savedPath);
       _showMessage('Profile photo updated.');
+    } on FirebaseException catch (error) {
+      _showMessage('Could not update your profile photo: ${error.message}');
     } on PlatformException catch (error) {
       _showMessage('Could not update your profile photo: ${error.message}');
     } on FileSystemException catch (error) {
@@ -138,10 +155,11 @@ class _ProfileHeaderState extends State<ProfileHeader> {
   Future<void> _removePhoto() async {
     setState(() => _working = true);
     try {
-      await widget.photoRepository.removePhoto();
+      await widget.photoController.removePhoto();
       if (!mounted) return;
-      setState(() => _photoPath = null);
       _showMessage('Profile photo removed.');
+    } on FirebaseException catch (error) {
+      _showMessage('Could not remove your profile photo: ${error.message}');
     } on PlatformException catch (error) {
       _showMessage('Could not remove your profile photo: ${error.message}');
     } on FileSystemException catch (error) {
@@ -177,8 +195,9 @@ class _ProfileHeaderState extends State<ProfileHeader> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final avatarRadius = AppSize.avatarRadius;
+    final avatarRadius = AppSize.profileAvatarRadius;
     final name = widget.displayName.trim();
+    final photoPath = widget.photoController.photoPath;
 
     return Column(
       children: [
@@ -188,9 +207,10 @@ class _ProfileHeaderState extends State<ProfileHeader> {
             Hero(
               tag: 'profile-avatar',
               child: CircleAvatar(
+                key: const ValueKey('profile-avatar-image'),
                 radius: avatarRadius,
                 backgroundColor: scheme.primaryContainer,
-                child: _loadingPhoto
+                child: widget.photoController.isLoading
                     ? const SizedBox.square(
                         dimension: AppSize.mediumIcon,
                         child: CircularProgressIndicator(strokeWidth: 2),
@@ -201,7 +221,7 @@ class _ProfileHeaderState extends State<ProfileHeader> {
                             context,
                             const Duration(milliseconds: 220),
                           ),
-                          child: _photoPath == null
+                          child: photoPath == null
                               ? SizedBox.square(
                                   key: const ValueKey('avatar-initials'),
                                   dimension: avatarRadius * 2,
@@ -218,8 +238,8 @@ class _ProfileHeaderState extends State<ProfileHeader> {
                                   ),
                                 )
                               : Image.file(
-                                  File(_photoPath!),
-                                  key: ValueKey(_photoPath),
+                                  File(photoPath),
+                                  key: ValueKey(photoPath),
                                   width: avatarRadius * 2,
                                   height: avatarRadius * 2,
                                   fit: BoxFit.cover,
@@ -268,6 +288,12 @@ class _ProfileHeaderState extends State<ProfileHeader> {
             ),
           ],
         ),
+        if (widget.photoController.loadError != null)
+          TextButton.icon(
+            onPressed: _working ? null : _retryPhotoLoad,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Retry loading photo'),
+          ),
         const SizedBox(height: AppSpacing.x2),
         Text(name, style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: AppSpacing.x1),

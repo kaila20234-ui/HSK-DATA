@@ -21,6 +21,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
       ? _PinSetupPhase.verifyCurrent
       : _PinSetupPhase.enterNew;
   String _digits = '';
+  String? _currentPin;
   String? _newPin;
   String? _errorMessage;
   bool _working = false;
@@ -68,6 +69,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             return;
           }
           setState(() {
+            _currentPin = value;
             _phase = _PinSetupPhase.enterNew;
             _digits = '';
           });
@@ -87,7 +89,18 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             });
             return;
           }
-          await widget.repository.savePin(value);
+          if (widget.hasExistingPin) {
+            final currentPin = _currentPin;
+            if (currentPin == null) {
+              throw StateError('Verify your current PIN before changing it.');
+            }
+            await widget.repository.changePin(
+              currentPin: currentPin,
+              newPin: value,
+            );
+          } else {
+            await widget.repository.savePin(value);
+          }
           setState(() {
             _phase = _PinSetupPhase.completed;
             _digits = '';
@@ -284,6 +297,14 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
+                          if (widget.hasExistingPin) ...[
+                            const SizedBox(height: AppSpacing.x1),
+                            Text(
+                              'Forgot your PIN? Contact support for help.',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
                           const SizedBox(height: AppSpacing.x6),
                           _pinDots(context),
                           AnimatedSize(

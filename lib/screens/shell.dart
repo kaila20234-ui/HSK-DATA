@@ -7,12 +7,18 @@ class HskDataShell extends StatefulWidget {
     this.accountNumber,
     this.isPreview = false,
     this.profileController,
+    this.walletController,
+    this.purchaseRepository,
+    this.profilePhotoController,
   });
 
   final String? phoneNumber;
   final String? accountNumber;
   final bool isPreview;
   final ProfileController? profileController;
+  final WalletController? walletController;
+  final PurchaseRepository? purchaseRepository;
+  final ProfilePhotoController? profilePhotoController;
 
   @override
   State<HskDataShell> createState() => _HskDataShellState();
@@ -23,6 +29,14 @@ class _HskDataShellState extends State<HskDataShell>
   @override
   late final ProfileController _profileController;
   late final bool _ownsProfileController;
+  @override
+  late final WalletController _walletController;
+  late final bool _ownsWalletController;
+  @override
+  late final PurchaseRepository _purchaseRepository;
+  @override
+  late final ProfilePhotoController _profilePhotoController;
+  late final bool _ownsProfilePhotoController;
 
   @override
   int _selectedTab = 0;
@@ -45,6 +59,31 @@ class _HskDataShellState extends State<HskDataShell>
     if (!_profileController.hasLoaded) {
       unawaited(_profileController.load());
     }
+    _ownsProfilePhotoController = widget.profilePhotoController == null;
+    _profilePhotoController =
+        widget.profilePhotoController ??
+        ProfilePhotoController(
+          repository: widget.isPreview
+              ? const LocalProfilePhotoRepository()
+              : Firebase.apps.isEmpty
+              ? InMemoryProfilePhotoRepository()
+              : FirebaseProfilePhotoRepository(),
+        );
+    _profilePhotoController.addListener(_handleProfileChanged);
+    unawaited(_loadProfilePhoto());
+    _ownsWalletController = widget.walletController == null;
+    _walletController =
+        widget.walletController ??
+        WalletController(
+          walletRepository: FirebaseWalletRepository(),
+          transactionRepository: FirebaseTransactionRepository(),
+        );
+    _walletController.addListener(_handleWalletChanged);
+    _purchaseRepository =
+        widget.purchaseRepository ?? FirebasePurchaseRepository();
+    if (!widget.isPreview) {
+      unawaited(_walletController.load());
+    }
     SettingsStore.hideBalanceNotifier.addListener(
       _handleHideBalancePreferenceChanged,
     );
@@ -52,6 +91,25 @@ class _HskDataShellState extends State<HskDataShell>
   }
 
   void _handleProfileChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadProfilePhoto() async {
+    try {
+      await _profilePhotoController.load();
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'profile photo',
+          context: ErrorDescription('while loading the profile photo'),
+        ),
+      );
+    }
+  }
+
+  void _handleWalletChanged() {
     if (mounted) setState(() {});
   }
 
@@ -96,6 +154,11 @@ class _HskDataShellState extends State<HskDataShell>
     _profileController.removeListener(_handleProfileChanged);
     _profileController.clear();
     if (_ownsProfileController) _profileController.dispose();
+    _profilePhotoController.removeListener(_handleProfileChanged);
+    if (_ownsProfilePhotoController) _profilePhotoController.dispose();
+    _walletController.removeListener(_handleWalletChanged);
+    _walletController.clear();
+    if (_ownsWalletController) _walletController.dispose();
     SettingsStore.hideBalanceNotifier.removeListener(
       _handleHideBalancePreferenceChanged,
     );
@@ -194,6 +257,9 @@ class _HskDataShellState extends State<HskDataShell>
         child: _ServiceSheet(
           service: service,
           initialPlan: initialPlan,
+          catalogItems: _walletController.catalog,
+          isPreview: widget.isPreview,
+          purchaseRepository: _purchaseRepository,
           onReview: (details) {
             _showReviewSummary(service, details);
           },
@@ -205,7 +271,12 @@ class _HskDataShellState extends State<HskDataShell>
   @override
   Future<void> _openDataPlans() async {
     final selectedPlan = await Navigator.of(context).push<_DataPlan>(
-      MaterialPageRoute<_DataPlan>(builder: (_) => const _DataPlansScreen()),
+      MaterialPageRoute<_DataPlan>(
+        builder: (_) => _DataPlansScreen(
+          walletController: _walletController,
+          isPreview: widget.isPreview,
+        ),
+      ),
     );
     if (!mounted || selectedPlan == null) return;
     _openService(_services[1], initialPlan: selectedPlan);
@@ -244,6 +315,34 @@ class _HskDataShellState extends State<HskDataShell>
   }
 
   void _showReviewSummary(_Service service, Map<String, String> details) {
+    if (!widget.isPreview) {
+      final structuredDetails = <String, Object?>{
+        for (final entry in details.entries)
+          if (entry.key != 'Amount')
+            _callableDetailsField(entry.key): entry.value,
+      };
+      final amountKobo = _nairaTextToKobo(details['Amount']);
+      if (service.formType == _ServiceFormType.transfer && amountKobo != null) {
+        structuredDetails['amountKobo'] = amountKobo;
+      }
+      final attempt = PurchaseAttempt(
+        service: _serviceCode(service),
+        details: structuredDetails,
+        displayAmountKobo: amountKobo,
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PurchaseFlowScreen(
+            attempt: attempt,
+            repository: _purchaseRepository,
+            pinRepository: const SecurePinRepository(),
+            isTransfer: service.formType == _ServiceFormType.transfer,
+            onCompleted: _walletController.refreshAfterMutation,
+          ),
+        ),
+      );
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -323,6 +422,29 @@ class _HskDataShellState extends State<HskDataShell>
     );
   }
 
+  String _serviceCode(_Service service) => switch (service.formType) {
+    _ServiceFormType.transfer => 'transfer',
+    _ServiceFormType.electricity => 'electricity',
+    _ServiceFormType.television => 'tv',
+    _ServiceFormType.comingSoon => 'airtime_to_cash',
+    _ServiceFormType.standard => service.name.toLowerCase(),
+  };
+
+  String _callableDetailsField(String label) => switch (label) {
+    'Network' => 'network',
+    'Phone number' => 'phone',
+    'Meter number' => 'meterNumber',
+    'Meter type' => 'meterType',
+    'Disco / provider' || 'TV provider' => 'provider',
+    'Smartcard number' => 'smartcardNumber',
+    'Plan' => 'planName',
+    'Account number' => 'recipientAccountNumber',
+    'Account name' => 'recipientMaskedName',
+    'Recipient type' => 'recipientType',
+    'Note' => 'note',
+    _ => label,
+  };
+
   Widget _summaryRow(String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.x2),
@@ -345,6 +467,7 @@ class _HskDataShellState extends State<HskDataShell>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = _appL10n(context);
     final pages = <Widget>[
       _homePage(),
       _activityPage(),
@@ -393,22 +516,22 @@ class _HskDataShellState extends State<HskDataShell>
             NavigationDestination(
               icon: Icon(Icons.home_outlined),
               selectedIcon: _tabIcon(Icons.home_rounded, 0),
-              label: 'Home',
+              label: l10n.homeTab,
             ),
             NavigationDestination(
               icon: Icon(Icons.receipt_long_outlined),
               selectedIcon: _tabIcon(Icons.receipt_long_rounded, 1),
-              label: 'Activity',
+              label: l10n.activityTab,
             ),
             NavigationDestination(
               icon: Icon(Icons.account_balance_wallet_outlined),
               selectedIcon: _tabIcon(Icons.account_balance_wallet_rounded, 2),
-              label: 'Wallet',
+              label: l10n.walletTab,
             ),
             NavigationDestination(
               icon: Icon(Icons.person_outline_rounded),
               selectedIcon: _tabIcon(Icons.person_rounded, 3),
-              label: 'Profile',
+              label: l10n.profileTab,
             ),
           ],
         ),

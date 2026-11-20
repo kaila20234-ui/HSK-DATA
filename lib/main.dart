@@ -9,10 +9,14 @@ import 'package:crypto/crypto.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:local_auth/local_auth.dart';
@@ -21,6 +25,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'l10n/generated/app_localizations.dart';
 import 'firebase_options.dart';
 
 part 'motion/shine_effect.dart';
@@ -34,6 +39,7 @@ part 'theme/app_theme.dart';
 part 'widgets/app_widgets.dart';
 part 'screens/auth.dart';
 part 'screens/account_ready.dart';
+part 'screens/app_lock.dart';
 part 'screens/shell.dart';
 part 'screens/home.dart';
 part 'screens/activity.dart';
@@ -48,25 +54,33 @@ part 'screens/profile/notifications.dart';
 part 'screens/profile/help_support.dart';
 part 'screens/profile/preferences.dart';
 part 'data/profile_repository.dart';
+part 'data/wallet_repository.dart';
+part 'data/purchase_repository.dart';
 part 'data/settings_store.dart';
 part 'data/security_repository.dart';
+part 'data/push_notification_repository.dart';
+part 'data/support_config.dart';
+part 'data/support_repository.dart';
 part 'screens/service_forms.dart';
+part 'screens/purchase_flow.dart';
 
 const skipAuthForDev = bool.fromEnvironment(
   'SKIP_AUTH_FOR_DEV',
   defaultValue: false,
 );
 
+AppLocalizations _appL10n(BuildContext context) =>
+    AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('en'));
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DefaultFirebaseOptions.validateProjectId();
   var firebaseReady = false;
-  if (useFirebaseEmulators && !kDebugMode) {
-    throw StateError('Firebase emulators can only be used in debug builds.');
-  }
-  if (skipAuthForDev && !kDebugMode) {
-    throw StateError('Authentication can only be skipped in debug builds.');
-  }
+  validateBuildFlags(
+    isDebugBuild: kDebugMode,
+    useEmulators: useFirebaseEmulators,
+    skipAuthForDev: skipAuthForDev,
+  );
   if (!skipAuthForDev &&
       (DefaultFirebaseOptions.isConfigured || useFirebaseEmulators)) {
     await Firebase.initializeApp(
@@ -82,11 +96,10 @@ Future<void> main() async {
         firebaseEmulatorHost,
         5001,
       );
+      FirebaseStorage.instance.useStorageEmulator(firebaseEmulatorHost, 9199);
     } else {
       await FirebaseAppCheck.instance.activate(
-        providerAndroid: kDebugMode
-            ? const AndroidDebugProvider()
-            : const AndroidPlayIntegrityProvider(),
+        providerAndroid: androidAppCheckProvider(isDebugBuild: kDebugMode),
       );
     }
     firebaseReady = true;

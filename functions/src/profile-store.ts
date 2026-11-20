@@ -10,7 +10,11 @@ export interface EditableProfileFields {
 
 export interface ProfileDataStore {
   get(uid: string): Promise<Record<string, unknown> | undefined>;
-  merge(uid: string, profile: EditableProfileFields): Promise<void>;
+  merge(
+    uid: string,
+    profile: EditableProfileFields,
+    audit: { event: "profile_changed"; result: "success" },
+  ): Promise<void>;
 }
 
 const editableProfileFieldNames = new Set([
@@ -137,6 +141,9 @@ export async function updateProfileData(
   payload: unknown,
 ) {
   const profile = validateProfilePayload(payload);
-  await store.merge(uid, profile);
+  await store.merge(uid, profile, {
+    event: "profile_changed",
+    result: "success",
+  });
   return getProfileData(store, uid, phoneNumber);
 }

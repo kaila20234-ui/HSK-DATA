@@ -77,6 +77,9 @@ class TransactionItem {
     required this.color,
     required this.status,
     this.incoming = false,
+    this.reference,
+    this.failureReason,
+    this.isPreview = true,
   });
 
   final String title;
@@ -86,6 +89,9 @@ class TransactionItem {
   final Color color;
   final String status;
   final bool incoming;
+  final String? reference;
+  final String? failureReason;
+  final bool isPreview;
 }
 
 class SectionHeader extends StatelessWidget {
@@ -135,13 +141,16 @@ class TransactionTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final statusColor = switch (transaction.status.toLowerCase()) {
-      'pending' => _warning,
+      'pending' || 'processing' => _warning,
       'failed' => scheme.error,
+      'under review' || 'reversed' => scheme.tertiary,
       _ => _success,
     };
     final statusIcon = switch (transaction.status.toLowerCase()) {
-      'pending' => Icons.schedule_rounded,
+      'pending' || 'processing' => Icons.schedule_rounded,
       'failed' => Icons.error_outline_rounded,
+      'under review' => Icons.manage_search_rounded,
+      'reversed' => Icons.undo_rounded,
       _ => Icons.check_circle_outline_rounded,
     };
     return Material(
@@ -242,6 +251,8 @@ class BalanceCard extends StatelessWidget {
     required this.onVisibilityChanged,
     required this.onAddMoney,
     required this.onSendMoney,
+    required this.balanceKobo,
+    required this.isPreview,
     this.addMoneyLabel = 'Add money',
     this.sendMoneyLabel = 'Send money',
   });
@@ -250,6 +261,8 @@ class BalanceCard extends StatelessWidget {
   final ValueChanged<bool> onVisibilityChanged;
   final VoidCallback onAddMoney;
   final VoidCallback onSendMoney;
+  final int balanceKobo;
+  final bool isPreview;
   final String addMoneyLabel;
   final String sendMoneyLabel;
 
@@ -347,7 +360,7 @@ class BalanceCard extends StatelessWidget {
                   child: balanceVisible
                       ? TweenAnimationBuilder<double>(
                           key: const ValueKey('visible-balance'),
-                          tween: Tween(begin: 0, end: 24500),
+                          tween: Tween(begin: 0, end: balanceKobo / 100),
                           duration: AppMotion.duration(
                             context,
                             const Duration(milliseconds: 700),
@@ -375,7 +388,7 @@ class BalanceCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(AppRadius.pill),
                   ),
                   child: Text(
-                    'DEMO WALLET',
+                    isPreview ? 'DEMO WALLET' : 'NGN WALLET',
                     style: AppTextStyles.labelSmall.copyWith(
                       color: _walletForeground,
                       fontWeight: FontWeight.w700,

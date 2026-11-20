@@ -10,15 +10,13 @@ class HelpSupportScreen extends StatefulWidget {
 }
 
 class _HelpSupportScreenState extends State<HelpSupportScreen> {
-  static const _supportEmail = 'support@example.com';
-  static const _supportWhatsAppUrl = 'https://wa.me/2348000000000';
-
   static const _faqs = <_FaqEntry>[
     _FaqEntry(
       question: 'Will a payment be made from this app?',
       answer:
-          'No. Airtime, bill and transfer screens are previews only. No '
-          'provider is connected and no money is moved.',
+          'Airtime and bill purchases use a server-side mock provider in test '
+          'mode. No real airtime or bill payment is made. Internal transfers '
+          'move only the app wallet ledger balance.',
     ),
     _FaqEntry(
       question: 'Is my HSK-DATA account ID a bank account?',
@@ -105,17 +103,17 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
     _launchSupport(
       Uri(
         scheme: 'mailto',
-        path: _supportEmail,
+        path: SupportConfig.email,
         queryParameters: {'subject': 'HSK-DATA support request'},
       ),
-      'Email opened. The support address is a placeholder.',
+      'Email app opened for ${SupportConfig.email}.',
     );
   }
 
   void _openWhatsAppSupport() {
     _launchSupport(
-      Uri.parse(_supportWhatsAppUrl),
-      'WhatsApp opened. The support number is a placeholder.',
+      Uri.parse(SupportConfig.whatsAppUrl),
+      'WhatsApp opened for support.',
     );
   }
 
@@ -128,7 +126,10 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
   Future<void> _openReportForm() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => const ReportProblemScreen(supportEmail: _supportEmail),
+        builder: (_) => ReportProblemScreen(
+          repository: const FirebaseSupportRepository(),
+          appVersion: _appVersion ?? 'unavailable',
+        ),
       ),
     );
   }
@@ -220,8 +221,10 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                           minVerticalPadding: AppSpacing.x2,
                           leading: const Icon(Icons.chat_rounded),
                           title: const Text('WhatsApp support'),
-                          subtitle: const Text(
-                            'Placeholder: +234 800 000 0000',
+                          subtitle: Text(
+                            '+${SupportConfig.whatsAppNumber.substring(0, 3)} '
+                            '${SupportConfig.whatsAppNumber.substring(3, 6)} '
+                            '${SupportConfig.whatsAppNumber.substring(6)}',
                           ),
                           trailing: const Icon(Icons.open_in_new_rounded),
                           onTap: _openWhatsAppSupport,
@@ -230,9 +233,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                           minVerticalPadding: AppSpacing.x2,
                           leading: const Icon(Icons.email_outlined),
                           title: const Text('Email support'),
-                          subtitle: const Text(
-                            'Placeholder: support@example.com',
-                          ),
+                          subtitle: const Text(SupportConfig.email),
                           trailing: const Icon(Icons.open_in_new_rounded),
                           onTap: _openEmailSupport,
                         ),
@@ -290,8 +291,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                   _versionTile(),
                   const SizedBox(height: AppSpacing.x3),
                   Text(
-                    'Support contacts and legal content are placeholders. '
-                    'Replace them before release.',
+                    'Support contacts are configured for HSK-DATA. Legal '
+                    'content must be reviewed before release.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -313,9 +314,14 @@ class _FaqEntry {
 }
 
 class ReportProblemScreen extends StatefulWidget {
-  const ReportProblemScreen({required this.supportEmail, super.key});
+  const ReportProblemScreen({
+    required this.repository,
+    required this.appVersion,
+    super.key,
+  });
 
-  final String supportEmail;
+  final SupportRepository repository;
+  final String appVersion;
 
   @override
   State<ReportProblemScreen> createState() => _ReportProblemScreenState();
@@ -325,7 +331,8 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
   final _formKey = GlobalKey<FormState>();
   final _descriptionController = TextEditingController();
   String _category = 'Service issue';
-  bool _launching = false;
+  bool _submitting = false;
+  bool _submitted = false;
 
   static const _categories = [
     'Service issue',
@@ -343,38 +350,32 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _launching = true);
-    final uri = Uri(
-      scheme: 'mailto',
-      path: widget.supportEmail,
-      queryParameters: {
-        'subject': 'HSK-DATA problem report: $_category',
-        'body': _descriptionController.text.trim(),
-      },
-    );
+    setState(() => _submitting = true);
     try {
-      final launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
+      await widget.repository.submitReport(
+        category: _category,
+        description: _descriptionController.text.trim(),
+        appVersion: widget.appVersion,
       );
       if (!mounted) return;
-      _showMessage(
-        launched
-            ? 'Email draft opened. No report was sent by HSK-DATA.'
-            : 'Could not open email. No report was sent.',
-      );
+      setState(() => _submitted = true);
+    } on FirebaseFunctionsException catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message ?? 'Could not send your report. Try again.');
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message ?? 'Sign in before sending a report.');
+    } on StateError catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message);
     } on PlatformException catch (error) {
       if (!mounted) return;
-      _showMessage(
-        error.message ?? 'Could not open email. No report was sent.',
-      );
+      _showMessage(error.message ?? 'Could not send your report. Try again.');
     } on MissingPluginException {
       if (!mounted) return;
-      _showMessage(
-        'Email is unavailable on this platform. No report was sent.',
-      );
+      _showMessage('Support service is unavailable on this platform.');
     } finally {
-      if (mounted) setState(() => _launching = false);
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -404,13 +405,13 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        'Describe the issue and we will prepare an email draft.',
+                        'Describe the issue and our support team will review your report.',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       const SizedBox(height: AppSpacing.x2),
                       Text(
-                        'This will not send a report directly. The support email '
-                        'is a placeholder and must be replaced.',
+                        'Reports are stored securely with your signed-in account '
+                        'and limited to three submissions per hour.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.x4),
@@ -457,20 +458,24 @@ class _ReportProblemScreenState extends State<ReportProblemScreen> {
                       ),
                       const SizedBox(height: AppSpacing.x4),
                       EffectButton(
-                        enabled: !_launching,
+                        enabled: !_submitting && !_submitted,
                         color: Theme.of(context).colorScheme.primary,
                         glowIntensity: 0.42,
                         shineMode: ShineTriggerMode.idle,
                         child: FilledButton(
-                          onPressed: _launching ? null : _submit,
-                          child: _launching
+                          onPressed: _submitting || _submitted ? null : _submit,
+                          child: _submitting
                               ? const SizedBox.square(
                                   dimension: AppSize.mediumIcon,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Text('Prepare email draft'),
+                              : Text(
+                                  _submitted
+                                      ? 'Report sent'
+                                      : 'Send report',
+                                ),
                         ),
                       ),
                     ],

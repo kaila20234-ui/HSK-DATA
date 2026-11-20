@@ -1,0 +1,76 @@
+{
+  "@@locale": "en",
+  "homeTab": "Home",
+  "activityTab": "Activity",
+  "walletTab": "Wallet",
+  "profileTab": "Profile",
+  "goodMorning": "Good morning",
+  "goodAfternoon": "Good afternoon",
+  "goodEvening": "Good evening",
+  "helloUser": "Hello, {name} 👋",
+  "@helloUser": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "quickActions": "Quick actions",
+  "whatNeedToday": "What do you need today?",
+  "recentActivity": "Recent activity",
+  "seeAll": "See all",
+  "walletTitle": "Your wallet",
+  "walletSubtitle": "A simple overview of your wallet.",
+  "moneyIn": "Money in",
+  "moneyOut": "Money out",
+  "noTransactions": "No transactions yet.",
+  "activityTitle": "Activity",
+  "activitySubtitle": "Your money movement, all in one place.",
+  "filterAll": "All",
+  "filterSuccessful": "Successful",
+  "filterPending": "Pending",
+  "filterFailed": "Failed",
+  "filterReversed": "Reversed",
+  "filterUnderReview": "Under review",
+  "loadMore": "Load more",
+  "loading": "Loading…",
+  "noFilteredActivity": "No {filter} activity",
+  "@noFilteredActivity": {
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "sampleTransactionsPreview": "Sample transactions are for preview only.",
+  "tryAnotherFilter": "Try another filter to see your sample activity.",
+  "transactionsWillAppear": "Your transactions will appear here.",
+  "profileSubtitle": "Your HSK-DATA account details.",
+  "accountSection": "ACCOUNT",
+  "personalDetails": "Personal details",
+  "manageAccountInformation": "Manage your account information",
+  "security": "Security",
+  "pinBiometricsSignin": "PIN, biometrics and sign-in",
+  "notifications": "Notifications",
+  "chooseNotifications": "Choose what you hear about",
+  "supportSection": "SUPPORT",
+  "helpSupport": "Help & support",
+  "findAnswers": "Find answers or get in touch",
+  "preferencesSection": "PREFERENCES",
+  "preferencesLabel": "Preferences",
+  "themeLanguagePrivacy": "Theme, language and privacy",
+  "signOut": "Sign out",
+  "appearanceSection": "APPEARANCE",
+  "theme": "Theme",
+  "language": "Language",
+  "languageReviewNotice": "Some translations are machine-translated and need review by a native speaker.",
+  "englishLanguage": "English",
+  "hausaLanguage": "Hausa",
+  "yorubaLanguage": "Yorùbá",
+  "igboLanguage": "Igbo",
+  "privacySection": "PRIVACY",
+  "hideBalance": "Hide balance by default",
+  "reduceVisualEffects": "Reduce visual effects",
+  "couldNotSaveLanguage": "Could not save the language preference.",
+  "couldNotLoadPreferences": "Preferences are unavailable."
+}

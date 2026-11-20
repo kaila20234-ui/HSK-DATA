@@ -111,6 +111,10 @@ class _SecurityScreenState extends State<SecurityScreen> {
 
   Future<void> _changeBiometric(bool enabled) async {
     if (enabled && !_biometricsAvailable) return;
+    if (enabled && !_hasPin) {
+      _showMessage('Create a transaction PIN before enabling app lock.');
+      return;
+    }
     setState(() => _updatingBiometrics = true);
     try {
       if (enabled) {
@@ -238,13 +242,15 @@ class _SecurityScreenState extends State<SecurityScreen> {
             minVerticalPadding: AppSpacing.x2,
             title: const Text('Biometric unlock'),
             subtitle: Text(
-              _biometricsAvailable
+              !_hasPin
+                  ? 'Create a transaction PIN before enabling app lock'
+                  : _biometricsAvailable
                   ? 'Use an enrolled biometric on this device'
                   : _biometricUnavailableMessage ??
                         'Biometrics are unavailable on this device.',
             ),
             value: _biometricEnabled,
-            onChanged: _biometricsAvailable && !_updatingBiometrics
+            onChanged: _biometricsAvailable && _hasPin && !_updatingBiometrics
                 ? _changeBiometric
                 : null,
             secondary: Icon(Icons.fingerprint_rounded, color: scheme.primary),
@@ -266,6 +272,14 @@ class _SecurityScreenState extends State<SecurityScreen> {
             ],
             onChanged: _changeLockTimeout,
           ),
+        ),
+        const SizedBox(height: AppSpacing.x2),
+        Text(
+          'App lock activates when biometric unlock is enabled. If biometrics '
+          'are unavailable or canceled, use your transaction PIN.',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: AppSpacing.x6),
         _groupHeading(context, 'ACTIVE SIGN-IN'),

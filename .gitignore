@@ -63,3 +63,4 @@ app.*.map.json
 
 
 emulator-data/
+node_modules

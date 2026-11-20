@@ -39,6 +39,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Map<String, bool> _preferences = const {};
   bool _loading = true;
+  bool _registeringDevice = false;
   String? _loadError;
 
   @override
@@ -88,6 +89,36 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       if (!mounted) return;
       setState(() => _preferences = {..._preferences, key: previous});
       _showError('Could not save notification preference: ${error.message}');
+    } on FirebaseFunctionsException catch (error) {
+      if (!mounted) return;
+      setState(() => _preferences = {..._preferences, key: previous});
+      _showError(error.message ?? 'Could not save notification preference.');
+    } on FirebaseException catch (error) {
+      if (!mounted) return;
+      setState(() => _preferences = {..._preferences, key: previous});
+      _showError(error.message ?? 'Could not save notification preference.');
+    }
+  }
+
+  Future<void> _enablePushNotifications() async {
+    setState(() => _registeringDevice = true);
+    try {
+      final registered = await PushNotificationRepository()
+          .requestPermissionAndRegister();
+      if (!mounted) return;
+      _showMessage(
+        registered
+            ? 'This device is registered for notifications.'
+            : 'Notifications were not enabled on this device.',
+      );
+    } on FirebaseFunctionsException catch (error) {
+      if (mounted) _showError(error.message ?? 'Could not register this device.');
+    } on FirebaseException catch (error) {
+      if (mounted) _showError(error.message ?? 'Could not enable notifications.');
+    } on PlatformException catch (error) {
+      if (mounted) _showError(error.message ?? 'Could not enable notifications.');
+    } finally {
+      if (mounted) setState(() => _registeringDevice = false);
     }
   }
 
@@ -100,6 +131,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           content: Text(message),
         ),
       );
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _loadingState() {
@@ -164,6 +201,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                         const SizedBox(height: AppSpacing.x4),
+                        OutlinedButton.icon(
+                          onPressed: _registeringDevice
+                              ? null
+                              : _enablePushNotifications,
+                          icon: _registeringDevice
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.notifications_active_outlined),
+                          label: Text(
+                            _registeringDevice
+                                ? 'Registering device…'
+                                : 'Enable notifications on this device',
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.x3),
                         ..._notificationRows.asMap().entries.map((entry) {
                           final index = entry.key;
                           final setting = entry.value;

@@ -5,6 +5,7 @@ mixin _ProfileScreen on State<HskDataShell> {
   HskDataShell get widget;
 
   ProfileController get _profileController;
+  ProfilePhotoController get _profilePhotoController;
 
   Widget _pageScaffold({
     required String title,
@@ -14,11 +15,15 @@ mixin _ProfileScreen on State<HskDataShell> {
   Widget _demoFootnote();
 
   Widget _profilePage() {
+    final l10n = _appL10n(context);
     final displayName = _profileController.profile?.fullName ?? '';
-    final accountNumber = widget.accountNumber ?? 'DEMO-1000000001';
+    final accountNumber =
+        widget.accountNumber ??
+        _profileController.profile?.accountNumber ??
+        (widget.isPreview ? 'DEMO-1000000001' : '');
     return _pageScaffold(
-      title: 'Profile',
-      subtitle: 'Your HSK-DATA account details.',
+      title: l10n.profileTab,
+      subtitle: l10n.profileSubtitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -29,44 +34,44 @@ mixin _ProfileScreen on State<HskDataShell> {
                 ProfileHeader(
                   displayName: displayName,
                   accountNumber: accountNumber,
-                  photoRepository: const LocalProfilePhotoRepository(),
+                  photoController: _profilePhotoController,
                 ),
               ],
             ),
           ),
           const SizedBox(height: AppSpacing.x6),
-          _groupLabel('ACCOUNT'),
+          _groupLabel(l10n.accountSection),
           _profileOption(
             Icons.person_outline_rounded,
-            'Personal details',
-            'Manage your account information',
+            l10n.personalDetails,
+            l10n.manageAccountInformation,
             _openPersonalDetails,
           ),
           _profileOption(
             Icons.lock_outline_rounded,
-            'Security',
-            'PIN, biometrics and sign-in',
+            l10n.security,
+            l10n.pinBiometricsSignin,
             _openSecurity,
           ),
           _profileOption(
             Icons.notifications_none_rounded,
-            'Notifications',
-            'Choose what you hear about',
+            l10n.notifications,
+            l10n.chooseNotifications,
             _openNotifications,
           ),
           const SizedBox(height: AppSpacing.x3),
-          _groupLabel('SUPPORT'),
+          _groupLabel(l10n.supportSection),
           _profileOption(
             Icons.help_outline_rounded,
-            'Help & support',
-            'Find answers or get in touch',
+            l10n.helpSupport,
+            l10n.findAnswers,
             _openHelpSupport,
           ),
           const SizedBox(height: AppSpacing.x3),
-          _groupLabel('PREFERENCES'),
+          _groupLabel(l10n.preferencesSection),
           _profileOption(
             Icons.tune_rounded,
-            'Preferences',
+            l10n.preferencesLabel,
             'Theme, language and privacy',
             _openPreferences,
           ),
@@ -78,11 +83,11 @@ mixin _ProfileScreen on State<HskDataShell> {
             child: OutlinedButton.icon(
               onPressed: _confirmSignOut,
               icon: const Icon(Icons.logout_rounded),
-              label: const Text('Sign out'),
+              label: Text(l10n.signOut),
             ),
           ),
           const SizedBox(height: AppSpacing.x4),
-          _demoFootnote(),
+          if (widget.isPreview) _demoFootnote(),
         ],
       ),
     );
@@ -131,7 +136,10 @@ mixin _ProfileScreen on State<HskDataShell> {
           controller: _profileController,
           phoneNumber:
               widget.phoneNumber ?? (previewMode ? '+234 801 234 5678' : null),
-          accountNumber: widget.accountNumber ?? 'DEMO-1000000001',
+          accountNumber:
+              widget.accountNumber ??
+              _profileController.profile?.accountNumber ??
+              (previewMode ? 'DEMO-1000000001' : ''),
           isDevelopmentAccount:
               previewMode ||
               (useFirebaseEmulators &&
@@ -261,7 +269,7 @@ mixin _ProfileScreen on State<HskDataShell> {
       return;
     }
     try {
-      await FirebaseAuth.instance.signOut();
+      await signOutWithNotificationCleanup();
       _profileController.clear();
     } on FirebaseAuthException catch (error) {
       if (!mounted) return;

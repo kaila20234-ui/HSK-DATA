@@ -8,6 +8,17 @@ enum _ServiceFormType {
   comingSoon,
 }
 
+int? _nairaTextToKobo(String? value) {
+  final normalized = (value ?? '').replaceAll(',', '').trim();
+  if (!RegExp(r'^\d+(?:\.\d{1,2})?$').hasMatch(normalized)) return null;
+  final parts = normalized.split('.');
+  final naira = int.tryParse(parts.first);
+  if (naira == null) return null;
+  final fraction = parts.length == 1 ? 0 : int.parse(parts[1].padRight(2, '0'));
+  final amountKobo = naira * 100 + fraction;
+  return amountKobo <= 9007199254740991 ? amountKobo : null;
+}
+
 class _Service {
   const _Service({
     required this.name,
@@ -36,12 +47,35 @@ class _DataPlan {
     required this.name,
     required this.validity,
     required this.price,
-  });
+    this.planCode,
+    this.catalogItemId,
+    int? priceKobo,
+  }) : priceKobo = priceKobo ?? price * 100;
 
   final String network;
   final String name;
   final String validity;
   final int price;
+  final String? planCode;
+  final String? catalogItemId;
+  final int priceKobo;
+
+  factory _DataPlan.fromCatalog(CatalogItem item) {
+    final network = item.network ?? '';
+    final prefix = network.isEmpty ? '' : '${network.toUpperCase()} ';
+    final name = item.name.startsWith(prefix)
+        ? item.name.substring(prefix.length)
+        : item.name;
+    return _DataPlan(
+      network: network.toUpperCase(),
+      name: name,
+      validity: item.validity,
+      price: item.priceKobo ~/ 100,
+      planCode: item.planCode,
+      catalogItemId: item.id,
+      priceKobo: item.priceKobo,
+    );
+  }
 }
 
 const _sampleDataPlans = <String, List<_DataPlan>>{
@@ -87,19 +121,45 @@ const _sampleDataPlans = <String, List<_DataPlan>>{
 };
 
 class _DataPlansScreen extends StatefulWidget {
-  const _DataPlansScreen();
+  const _DataPlansScreen({
+    required this.walletController,
+    required this.isPreview,
+  });
+
+  final WalletController walletController;
+  final bool isPreview;
 
   @override
   State<_DataPlansScreen> createState() => _DataPlansScreenState();
 }
 
 class _DataPlansScreenState extends State<_DataPlansScreen> {
-  String _network = 'MTN';
+  String? _network;
   _DataPlan? _selectedPlan;
 
   @override
   Widget build(BuildContext context) {
-    final plans = _sampleDataPlans[_network]!;
+    final livePlans = widget.walletController.catalog
+        .where((item) => item.service == 'data' && item.active)
+        .map(_DataPlan.fromCatalog)
+        .toList();
+    final plansByNetwork = widget.isPreview
+        ? _sampleDataPlans
+        : <String, List<_DataPlan>>{
+            for (final plan in livePlans)
+              plan.network: [
+                ...livePlans.where((item) => item.network == plan.network),
+              ],
+          };
+    final networks = plansByNetwork.keys.toList()..sort();
+    final selectedNetwork = networks.contains(_network)
+        ? _network!
+        : networks.isEmpty
+        ? null
+        : networks.first;
+    final plans = selectedNetwork == null
+        ? const <_DataPlan>[]
+        : plansByNetwork[selectedNetwork]!;
     final scheme = Theme.of(context).colorScheme;
     return ShineEffectScope(
       slots: 2,
@@ -122,80 +182,95 @@ class _DataPlansScreenState extends State<_DataPlansScreen> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: AppSpacing.x1),
-              const Text('Pick your network and the bundle that suits you.'),
-              const SizedBox(height: AppSpacing.x4),
-              const Text(
-                'Network',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: AppSpacing.x2),
-              Wrap(
-                spacing: AppSpacing.x2,
-                children: _sampleDataPlans.keys.map((network) {
-                  final selected = _network == network;
-                  return GlowEffect(
-                    color: scheme.primary,
-                    intensity: 0.28,
-                    mode: selected ? GlowMode.selected : GlowMode.onPress,
-                    radius: BorderRadius.circular(AppRadius.pill),
-                    child: ShineEffect(
-                      triggerMode: ShineTriggerMode.onPress,
-                      sweepOnPress: false,
-                      triggerKey: selected ? network : null,
+              const Text('Choose an available network plan.'),
+              if (!widget.isPreview && widget.walletController.catalogLoading)
+                const WalletDataShimmer(itemCount: 4)
+              else if (!widget.isPreview &&
+                  widget.walletController.catalogError != null)
+                WalletDataError(
+                  message: 'Could not load plans and prices.',
+                  onRetry: widget.walletController.refreshCatalog,
+                )
+              else if (networks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.x4),
+                  child: Text('No active plans are available right now.'),
+                )
+              else ...[
+                const SizedBox(height: AppSpacing.x4),
+                const Text(
+                  'Network',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: AppSpacing.x2),
+                Wrap(
+                  spacing: AppSpacing.x2,
+                  children: networks.map((network) {
+                    final selected = selectedNetwork == network;
+                    return GlowEffect(
+                      color: scheme.primary,
+                      intensity: 0.28,
+                      mode: selected ? GlowMode.selected : GlowMode.onPress,
                       radius: BorderRadius.circular(AppRadius.pill),
-                      child: ChoiceChip(
-                        avatar: Icon(
-                          Icons.cell_tower_rounded,
-                          size: AppSize.smallIcon,
-                          color: selected
-                              ? scheme.onPrimaryContainer
-                              : scheme.primary,
+                      child: ShineEffect(
+                        triggerMode: ShineTriggerMode.onPress,
+                        sweepOnPress: false,
+                        triggerKey: selected ? network : null,
+                        radius: BorderRadius.circular(AppRadius.pill),
+                        child: ChoiceChip(
+                          avatar: Icon(
+                            Icons.cell_tower_rounded,
+                            size: AppSize.smallIcon,
+                            color: selected
+                                ? scheme.onPrimaryContainer
+                                : scheme.primary,
+                          ),
+                          label: Text(network),
+                          selected: selected,
+                          onSelected: (_) {
+                            setState(() {
+                              _network = network;
+                              _selectedPlan = null;
+                            });
+                          },
                         ),
-                        label: Text(network),
-                        selected: selected,
-                        onSelected: (_) {
-                          setState(() {
-                            _network = network;
-                            _selectedPlan = null;
-                          });
-                        },
                       ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: AppSpacing.x3),
-              ...plans.asMap().entries.map(
-                (entry) => AnimatedEntry(
-                  delay: Duration(milliseconds: 45 * entry.key),
-                  child: _planCard(entry.value),
+                    );
+                  }).toList(),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.x2),
-              AppCard(
-                color: scheme.tertiaryContainer,
-                padding: const EdgeInsets.all(AppSpacing.x3),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      color: scheme.onTertiaryContainer,
-                      size: AppSize.smallIcon,
-                    ),
-                    const SizedBox(width: AppSpacing.x2),
-                    Expanded(
-                      child: Text(
-                        'Sample plans and prices for the app preview. Actual '
-                        'bundles and prices must come from the connected provider.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                const SizedBox(height: AppSpacing.x3),
+                ...plans.asMap().entries.map(
+                  (entry) => AnimatedEntry(
+                    delay: Duration(milliseconds: 45 * entry.key),
+                    child: _planCard(entry.value),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.x2),
+                if (widget.isPreview)
+                  AppCard(
+                    color: scheme.tertiaryContainer,
+                    padding: const EdgeInsets.all(AppSpacing.x3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
                           color: scheme.onTertiaryContainer,
+                          size: AppSize.smallIcon,
                         ),
-                      ),
+                        const SizedBox(width: AppSpacing.x2),
+                        Expanded(
+                          child: Text(
+                            'Sample plans and prices for the app preview. '
+                            'No payment will be made.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: scheme.onTertiaryContainer),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+              ],
             ],
           ),
         ),
@@ -220,7 +295,7 @@ class _DataPlansScreenState extends State<_DataPlansScreen> {
                   child: Text(
                     _selectedPlan == null
                         ? 'Select a bundle'
-                        : 'Continue · ₦${_selectedPlan!.price}',
+                        : 'Continue · ${formatKoboAsNaira(_selectedPlan!.priceKobo)}',
                   ),
                 ),
               ),
@@ -232,7 +307,9 @@ class _DataPlansScreenState extends State<_DataPlansScreen> {
   }
 
   Widget _planCard(_DataPlan plan) {
-    final isSelected = _selectedPlan == plan;
+    final isSelected = _selectedPlan?.catalogItemId != null
+        ? _selectedPlan?.catalogItemId == plan.catalogItemId
+        : identical(_selectedPlan, plan);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -304,7 +381,7 @@ class _DataPlansScreenState extends State<_DataPlansScreen> {
                       ),
                     ),
                     Text(
-                      '₦${plan.price}',
+                      formatKoboAsNaira(plan.priceKobo),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(width: AppSpacing.x1),
@@ -332,11 +409,17 @@ class _ServiceSheet extends StatefulWidget {
   const _ServiceSheet({
     required this.service,
     required this.onReview,
+    required this.catalogItems,
+    required this.isPreview,
+    required this.purchaseRepository,
     this.initialPlan,
   });
 
   final _Service service;
   final _DataPlan? initialPlan;
+  final List<CatalogItem> catalogItems;
+  final bool isPreview;
+  final PurchaseRepository purchaseRepository;
   final void Function(Map<String, String> details) onReview;
 
   @override
@@ -354,14 +437,181 @@ class _ServiceSheetState extends State<_ServiceSheet> {
   String _provider = 'Choose provider';
   String _televisionPlan = 'Choose plan';
   _DataPlan? _selectedPlan;
+  CatalogItem? _selectedAirtimeItem;
+  CatalogItem? _selectedBillPlan;
+  String? _recipientName;
+  bool _lookingUpRecipient = false;
+  String? _recipientLookupError;
 
   @override
   void initState() {
     super.initState();
     _selectedPlan = widget.initialPlan;
-    _network = widget.initialPlan?.network ?? 'MTN';
+    final networks = _availableNetworks;
+    _network =
+        widget.initialPlan?.network ??
+        (networks.isEmpty ? 'MTN' : networks.first);
     if (_selectedPlan != null) {
-      _amountController.text = _selectedPlan!.price.toString();
+      _amountController.text = (_selectedPlan!.priceKobo ~/ 100).toString();
+    }
+  }
+
+  List<String> get _availableNetworks {
+    if (widget.isPreview) return const ['MTN', 'Airtel', 'Glo', '9mobile'];
+    return widget.catalogItems
+        .where((item) => item.service == 'airtime' && item.active)
+        .map((item) => item.network?.toUpperCase() ?? '')
+        .where((network) => network.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+  }
+
+  List<CatalogItem> get _airtimeItems => widget.catalogItems
+      .where(
+        (item) =>
+            item.service == 'airtime' &&
+            item.active &&
+            item.network?.toLowerCase() == _network.toLowerCase(),
+      )
+      .toList();
+
+  List<CatalogItem> get _billPlanItems => widget.catalogItems
+      .where(
+        (item) =>
+            item.service == widget.service.name.toLowerCase() && item.active,
+      )
+      .toList();
+
+  bool get _requiresCatalogSelection =>
+      !widget.isPreview &&
+      const {
+        'Airtime',
+        'Data',
+        'Electricity',
+        'TV',
+      }.contains(widget.service.name);
+
+  bool get _usesCatalogPrice =>
+      widget.service.name == 'Data' ||
+      (!widget.isPreview &&
+          const {'Airtime', 'Electricity', 'TV'}.contains(widget.service.name));
+
+  CatalogItem? get _selectedCatalogItem {
+    if (widget.service.name == 'Airtime') return _selectedAirtimeItem;
+    if (widget.service.name == 'Data') {
+      final itemId = _selectedPlan?.catalogItemId;
+      if (itemId == null) return null;
+      for (final item in widget.catalogItems) {
+        if (item.id == itemId) return item;
+      }
+      return null;
+    }
+    return _selectedBillPlan;
+  }
+
+  List<String> _providerOptions(String service) {
+    if (widget.isPreview) {
+      return service == 'electricity'
+          ? const [
+              'Choose provider',
+              'IKEDC',
+              'EKEDC',
+              'AEDC',
+              'IBEDC',
+              'KEDCO',
+              'Other',
+            ]
+          : const ['Choose provider', 'DStv', 'GOtv', 'StarTimes'];
+    }
+    final providers =
+        widget.catalogItems
+            .where((item) => item.service == service && item.active)
+            .map((item) => item.network ?? '')
+            .where((network) => network.isNotEmpty)
+            .toSet()
+            .map((network) => network.toUpperCase())
+            .toList()
+          ..sort();
+    return ['Choose provider', ...providers];
+  }
+
+  List<String> get _tvPlanOptions {
+    if (widget.isPreview) {
+      return const ['Choose plan', 'Access', 'Family', 'Compact', 'Premium'];
+    }
+    return [
+      'Choose plan',
+      ...widget.catalogItems
+          .where((item) => item.service == 'tv' && item.active)
+          .where(
+            (item) =>
+                _provider == 'Choose provider' ||
+                item.network?.toLowerCase() == _provider.toLowerCase(),
+          )
+          .map((item) => item.name),
+    ];
+  }
+
+  CatalogItem? _billPlanForProvider(String provider) {
+    if (provider == 'Choose provider' || widget.isPreview) return null;
+    for (final item in _billPlanItems) {
+      if (item.network?.toLowerCase() == provider.toLowerCase()) return item;
+    }
+    return null;
+  }
+
+  CatalogItem? _tvPlanByName(String name) {
+    for (final item in widget.catalogItems) {
+      if (item.service == 'tv' &&
+          item.active &&
+          item.name == name &&
+          (widget.isPreview ||
+              item.network?.toLowerCase() == _provider.toLowerCase())) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  void _setCatalogAmount(CatalogItem? item) {
+    if (item == null) return;
+    _amountController.text = _koboInputValue(item.priceKobo);
+  }
+
+  String _koboInputValue(int amountKobo) {
+    final naira = amountKobo ~/ 100;
+    final fraction = amountKobo % 100;
+    return fraction == 0
+        ? '$naira'
+        : '$naira.${fraction.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _lookupRecipient() async {
+    if (_validateAccountNumber(_targetController.text) != null) {
+      setState(() {
+        _recipientLookupError = 'Enter a valid 10-digit account number first.';
+      });
+      return;
+    }
+    setState(() {
+      _lookingUpRecipient = true;
+      _recipientLookupError = null;
+      _recipientName = null;
+    });
+    try {
+      final recipient = await widget.purchaseRepository.lookupRecipient(
+        _targetController.text.trim(),
+      );
+      if (mounted) setState(() => _recipientName = recipient.maskedName);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _recipientLookupError = 'Could not look up recipient: $error',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _lookingUpRecipient = false);
     }
   }
 
@@ -461,6 +711,10 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                   const SizedBox(height: AppSpacing.x2),
                   _networkSelector(),
                   const SizedBox(height: AppSpacing.x4),
+                  if (widget.service.name == 'Airtime') ...[
+                    _amountQuickPicks(),
+                    const SizedBox(height: AppSpacing.x4),
+                  ],
                 ],
                 if (widget.service.formType == _ServiceFormType.comingSoon) ...[
                   AppCard(
@@ -490,6 +744,8 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                     onChanged: (value) => setState(() {
                       _recipientType = value;
                       _targetController.clear();
+                      _recipientName = null;
+                      _recipientLookupError = null;
                     }),
                   ),
                   const SizedBox(height: AppSpacing.x3),
@@ -517,9 +773,38 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                     child: Text(
                       _recipientType == 'Bank'
                           ? 'Bank transfer is coming soon'
-                          : 'Name preview will appear here',
+                          : _recipientName ?? 'Name preview will appear here',
                     ),
                   ),
+                  if (_recipientType == 'HSK-DATA account' &&
+                      !widget.isPreview) ...[
+                    const SizedBox(height: AppSpacing.x2),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _lookingUpRecipient
+                            ? null
+                            : _lookupRecipient,
+                        icon: _lookingUpRecipient
+                            ? const SizedBox.square(
+                                dimension: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.search_rounded),
+                        label: const Text('Look up recipient'),
+                      ),
+                    ),
+                    if (_recipientLookupError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.x1),
+                        child: Text(
+                          _recipientLookupError!,
+                          style: TextStyle(color: scheme.error),
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: AppSpacing.x3),
                   TextFormField(
                     controller: _noteController,
@@ -535,16 +820,12 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                   _dropdownField(
                     label: 'Disco / provider',
                     value: _provider,
-                    options: const [
-                      'Choose provider',
-                      'IKEDC',
-                      'EKEDC',
-                      'AEDC',
-                      'IBEDC',
-                      'KEDCO',
-                      'Other',
-                    ],
-                    onChanged: (value) => setState(() => _provider = value),
+                    options: _providerOptions('electricity'),
+                    onChanged: (value) => setState(() {
+                      _provider = value;
+                      _selectedBillPlan = _billPlanForProvider(value);
+                      _setCatalogAmount(_selectedBillPlan);
+                    }),
                     validator: (value) => value == 'Choose provider'
                         ? 'Choose a provider.'
                         : null,
@@ -573,13 +854,12 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                   _dropdownField(
                     label: 'TV provider',
                     value: _provider,
-                    options: const [
-                      'Choose provider',
-                      'DStv',
-                      'GOtv',
-                      'StarTimes',
-                    ],
-                    onChanged: (value) => setState(() => _provider = value),
+                    options: _providerOptions('tv'),
+                    onChanged: (value) => setState(() {
+                      _provider = value;
+                      _selectedBillPlan = null;
+                      _televisionPlan = 'Choose plan';
+                    }),
                     validator: (value) => value == 'Choose provider'
                         ? 'Choose a provider.'
                         : null,
@@ -600,15 +880,12 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                   _dropdownField(
                     label: 'Plan',
                     value: _televisionPlan,
-                    options: const [
-                      'Choose plan',
-                      'Access',
-                      'Family',
-                      'Compact',
-                      'Premium',
-                    ],
-                    onChanged: (value) =>
-                        setState(() => _televisionPlan = value),
+                    options: _tvPlanOptions,
+                    onChanged: (value) => setState(() {
+                      _televisionPlan = value;
+                      _selectedBillPlan = _tvPlanByName(value);
+                      _setCatalogAmount(_selectedBillPlan);
+                    }),
                     validator: (value) =>
                         value == 'Choose plan' ? 'Choose a plan.' : null,
                   ),
@@ -635,7 +912,7 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                   const SizedBox(height: AppSpacing.x2),
                   TextFormField(
                     controller: _amountController,
-                    readOnly: widget.service.name == 'Data',
+                    readOnly: _usesCatalogPrice,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -645,20 +922,18 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                       prefixText: '₦  ',
                     ),
                     validator: (value) {
-                      if (widget.service.name == 'Data' &&
-                          _selectedPlan == null) {
-                        return 'Choose a data bundle first.';
+                      if (_requiresCatalogSelection &&
+                          _selectedCatalogItem == null) {
+                        return 'Choose an available option first.';
                       }
-                      final amount = double.tryParse(
-                        (value ?? '').replaceAll(',', '').trim(),
-                      );
-                      if (amount == null || amount <= 0) {
+                      final amountKobo = _nairaTextToKobo(value);
+                      if (amountKobo == null || amountKobo <= 0) {
                         return 'Enter an amount greater than ₦0.';
                       }
                       return null;
                     },
                   ),
-                  if (widget.service.name != 'Data') ...[
+                  if (!_requiresCatalogSelection) ...[
                     const SizedBox(height: AppSpacing.x3),
                     _amountQuickPicks(),
                   ],
@@ -677,9 +952,15 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                       const SizedBox(width: AppSpacing.x2),
                       Expanded(
                         child: Text(
-                          widget.service.formType == _ServiceFormType.comingSoon
+                          widget.service.formType ==
+                                      _ServiceFormType.comingSoon ||
+                                  (widget.service.formType ==
+                                          _ServiceFormType.transfer &&
+                                      _recipientType == 'Bank')
                               ? 'Coming soon. No payment or transaction is available.'
-                              : 'You’ll review a preview. No payment will be made.',
+                              : widget.isPreview
+                              ? 'You’ll review a preview. No payment will be made.'
+                              : 'Details and price will be verified by HSK-DATA before processing.',
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: scheme.onSecondaryContainer),
                         ),
@@ -696,11 +977,19 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                     shineMode: ShineTriggerMode.idle,
                     child: FilledButton(
                       onPressed:
-                          widget.service.formType == _ServiceFormType.comingSoon
+                          widget.service.formType ==
+                                  _ServiceFormType.comingSoon ||
+                              (widget.service.formType ==
+                                      _ServiceFormType.transfer &&
+                                  _recipientType == 'Bank')
                           ? null
                           : _review,
                       child: Text(
-                        widget.service.formType == _ServiceFormType.comingSoon
+                        widget.service.formType ==
+                                    _ServiceFormType.comingSoon ||
+                                (widget.service.formType ==
+                                        _ServiceFormType.transfer &&
+                                    _recipientType == 'Bank')
                             ? 'Coming soon'
                             : 'Review details',
                       ),
@@ -716,7 +1005,15 @@ class _ServiceSheetState extends State<_ServiceSheet> {
   }
 
   Widget _networkSelector() {
-    final networks = ['MTN', 'Airtel', 'Glo', '9mobile'];
+    final networks = _availableNetworks;
+    if (networks.isEmpty) {
+      return Text(
+        widget.isPreview
+            ? 'No networks available.'
+            : 'No active network plans are available.',
+        style: Theme.of(context).textTheme.bodySmall,
+      );
+    }
     return Wrap(
       spacing: AppSpacing.x2,
       runSpacing: AppSpacing.x1,
@@ -736,7 +1033,11 @@ class _ServiceSheetState extends State<_ServiceSheet> {
               label: Text(network),
               selected: selected,
               showCheckmark: false,
-              onSelected: (_) => setState(() => _network = network),
+              onSelected: (_) => setState(() {
+                _network = network;
+                _selectedAirtimeItem = null;
+                _amountController.clear();
+              }),
             ),
           ),
         );
@@ -784,8 +1085,13 @@ class _ServiceSheetState extends State<_ServiceSheet> {
   }
 
   Widget _amountQuickPicks() {
-    const amounts = [100, 200, 500, 1000];
-    final selectedAmount = int.tryParse(_amountController.text);
+    final airtimeOptions =
+        widget.service.name == 'Airtime' && !widget.isPreview;
+    final catalogItems = airtimeOptions ? _airtimeItems : const <CatalogItem>[];
+    final amounts = airtimeOptions
+        ? catalogItems.map((item) => item.priceKobo ~/ 100).toSet().toList()
+        : const [100, 200, 500, 1000];
+    final selectedAmount = _nairaTextToKobo(_amountController.text);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -794,7 +1100,8 @@ class _ServiceSheetState extends State<_ServiceSheet> {
         Wrap(
           spacing: AppSpacing.x2,
           children: amounts.map((amount) {
-            final selected = selectedAmount == amount;
+            final amountKobo = amount * 100;
+            final selected = selectedAmount == amountKobo;
             return GlowEffect(
               color: Theme.of(context).colorScheme.primary,
               intensity: 0.28,
@@ -806,7 +1113,7 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                 triggerKey: selected ? amount : null,
                 radius: BorderRadius.circular(AppRadius.pill),
                 child: ChoiceChip(
-                  label: Text('₦$amount'),
+                  label: Text(formatKoboAsNaira(amountKobo)),
                   selected: selected,
                   onSelected: (_) {
                     setState(() {
@@ -814,6 +1121,14 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                       _amountController.selection = TextSelection.collapsed(
                         offset: _amountController.text.length,
                       );
+                      if (airtimeOptions) {
+                        for (final item in catalogItems) {
+                          if (item.priceKobo == amountKobo) {
+                            _selectedAirtimeItem = item;
+                            break;
+                          }
+                        }
+                      }
                     });
                   },
                 ),
@@ -828,6 +1143,22 @@ class _ServiceSheetState extends State<_ServiceSheet> {
   void _review() {
     if (widget.service.formType == _ServiceFormType.comingSoon) return;
     if (!_formKey.currentState!.validate()) return;
+    if (widget.service.formType == _ServiceFormType.transfer &&
+        _recipientType == 'Bank') {
+      return;
+    }
+    if (widget.service.formType == _ServiceFormType.transfer &&
+        !widget.isPreview &&
+        _recipientName == null) {
+      setState(
+        () => _recipientLookupError =
+            'Look up the recipient before confirming the transfer.',
+      );
+      return;
+    }
+    if (_requiresCatalogSelection && _selectedCatalogItem == null) {
+      return;
+    }
     final details = <String, String>{'Amount': _amountController.text.trim()};
     switch (widget.service.formType) {
       case _ServiceFormType.transfer:
@@ -835,7 +1166,7 @@ class _ServiceSheetState extends State<_ServiceSheet> {
         details['Account number'] = _targetController.text.trim();
         details['Account name'] = _recipientType == 'Bank'
             ? 'Bank transfer is coming soon'
-            : 'Name preview will appear here';
+            : _recipientName ?? 'Name preview will appear here';
         if (_noteController.text.trim().isNotEmpty) {
           details['Note'] = _noteController.text.trim();
         }
@@ -843,10 +1174,18 @@ class _ServiceSheetState extends State<_ServiceSheet> {
         details['Disco / provider'] = _provider;
         details['Meter number'] = _targetController.text.trim();
         details['Meter type'] = _meterType;
+        if (_selectedBillPlan != null) {
+          details['catalogItemId'] = _selectedBillPlan!.id;
+          details['planCode'] = _selectedBillPlan!.planCode;
+        }
       case _ServiceFormType.television:
         details['TV provider'] = _provider;
         details['Smartcard number'] = _targetController.text.trim();
         details['Plan'] = _televisionPlan;
+        if (_selectedBillPlan != null) {
+          details['catalogItemId'] = _selectedBillPlan!.id;
+          details['planCode'] = _selectedBillPlan!.planCode;
+        }
       case _ServiceFormType.standard:
         if (widget.service.requiresNetwork) {
           details['Network'] = _network;
@@ -854,7 +1193,19 @@ class _ServiceSheetState extends State<_ServiceSheet> {
         if (_targetController.text.trim().isNotEmpty) {
           details[widget.service.targetLabel] = _targetController.text.trim();
         }
-        if (_selectedPlan != null) details['Plan'] = _selectedPlan!.name;
+        if (_selectedPlan != null) {
+          details['Plan'] = _selectedPlan!.name;
+          if (_selectedPlan!.planCode != null) {
+            details['planCode'] = _selectedPlan!.planCode!;
+          }
+          if (_selectedPlan!.catalogItemId != null) {
+            details['catalogItemId'] = _selectedPlan!.catalogItemId!;
+          }
+        }
+        if (_selectedAirtimeItem != null) {
+          details['planCode'] = _selectedAirtimeItem!.planCode;
+          details['catalogItemId'] = _selectedAirtimeItem!.id;
+        }
       case _ServiceFormType.comingSoon:
         return;
     }
@@ -885,7 +1236,7 @@ class _ServiceSheetState extends State<_ServiceSheet> {
             ),
           ),
           Text(
-            '₦${plan.price}',
+            formatKoboAsNaira(plan.priceKobo),
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(color: scheme.onPrimaryContainer),

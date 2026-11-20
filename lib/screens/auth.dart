@@ -70,6 +70,7 @@ class _PhoneSignInScreen extends StatefulWidget {
 class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
   final _formKey = GlobalKey<FormState>();
   final _phoneController = TextEditingController();
+  final _passwordController = TextEditingController();
   final _codeController = TextEditingController();
   final _codeDigitControllers = List.generate(
     6,
@@ -80,6 +81,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
   int? _resendingToken;
   String? _errorMessage;
   bool _busy = false;
+  bool _passwordMode = true;
   int _resendSeconds = 0;
   Timer? _resendTimer;
 
@@ -90,6 +92,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
   void dispose() {
     _resendTimer?.cancel();
     _phoneController.dispose();
+    _passwordController.dispose();
     _codeController.dispose();
     for (final controller in _codeDigitControllers) {
       controller.dispose();
@@ -110,11 +113,13 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const _BrandMark(),
+            const AnimatedEntry(child: _BrandMark(assetPath: 'assets/2.png')),
             const SizedBox(height: AppSpacing.x8),
             Text(
               waitingForCode
                   ? 'Check your messages'
+                  : _passwordMode
+                  ? 'Welcome back.'
                   : 'Your money, made simpler.',
               style: Theme.of(context).textTheme.displaySmall,
             ),
@@ -123,7 +128,11 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
               waitingForCode
                   ? 'Enter the verification code we sent to '
                         '$_normalizedPhone.'
-                  : 'Enter your phone number to sign in or create your account.',
+                  : _passwordMode
+                  ? 'Sign in with your phone number and password. SMS is only '
+                        'needed to create an account or recover access.'
+                  : 'Verify your phone number by SMS to create an account or '
+                        'recover your password.',
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -146,8 +155,24 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
                   }
                   return null;
                 },
-              )
-            else
+              ),
+            if (!waitingForCode && _passwordMode)
+              TextFormField(
+                controller: _passwordController,
+                obscureText: true,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'Password',
+                  prefixIcon: Icon(Icons.lock_outline_rounded),
+                ),
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Enter your password.';
+                  }
+                  return null;
+                },
+              ),
+            if (waitingForCode)
               FormField<String>(
                 validator: (_) {
                   if (_codeController.text.trim().length != 6) {
@@ -260,12 +285,40 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
                     ? null
                     : waitingForCode
                     ? _verifyCode
+                    : _passwordMode
+                    ? _signInWithPassword
                     : _sendCode,
                 isLoading: _busy,
-                label: waitingForCode ? 'Verify and continue' : 'Send SMS code',
+                label: waitingForCode
+                    ? 'Verify and continue'
+                    : _passwordMode
+                    ? 'Sign in'
+                    : 'Send SMS code',
               ),
             ),
-            if (!waitingForCode && kDebugMode && useFirebaseEmulators) ...[
+            if (!waitingForCode) ...[
+              const SizedBox(height: AppSpacing.x1),
+              Center(
+                child: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                          _passwordMode = !_passwordMode;
+                          _errorMessage = null;
+                        }),
+                  child: Text(
+                    _passwordMode
+                        ? 'New here or forgot your password? Verify by SMS'
+                        : 'Already have a password? Sign in',
+                  ),
+                ),
+              ),
+            ],
+            if (!waitingForCode &&
+                canUseDevSignIn(
+                  isDebugBuild: kDebugMode,
+                  useEmulators: useFirebaseEmulators,
+                )) ...[
               const SizedBox(height: AppSpacing.x2),
               SizedBox(
                 width: double.infinity,
@@ -400,8 +453,51 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
     await _signInWithCredential(credential);
   }
 
+  Future<void> _signInWithPassword() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _errorMessage = null;
+    });
+    try {
+      final response = await FirebaseFunctions.instance
+          .httpsCallable('signInWithCustomerPassword')
+          .call<Map<String, dynamic>>({
+            'phoneNumber': _normalizedPhone,
+            'password': _passwordController.text,
+          });
+      final customToken = response.data['customToken'];
+      if (customToken is! String || customToken.isEmpty) {
+        throw StateError('The sign-in service returned an invalid response.');
+      }
+      await FirebaseAuth.instance.signInWithCustomToken(customToken);
+    } on FirebaseFunctionsException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _errorMessage =
+            error.message ?? 'Phone number or password is incorrect.';
+      });
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _errorMessage = error.message ?? error.code;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _errorMessage = 'Could not sign in: $error';
+      });
+    }
+  }
+
   Future<void> _devSignIn() async {
-    if (!kDebugMode || !useFirebaseEmulators) {
+    if (!canUseDevSignIn(
+      isDebugBuild: kDebugMode,
+      useEmulators: useFirebaseEmulators,
+    )) {
       throw StateError(
         'Dev sign-in is available only in debug builds using Firebase emulators.',
       );
@@ -610,11 +706,25 @@ class _AuthScaffold extends StatelessWidget {
 }
 
 class _BrandMark extends StatelessWidget {
-  const _BrandMark();
+  const _BrandMark({this.assetPath});
+
+  final String? assetPath;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (assetPath != null) {
+      return Semantics(
+        image: true,
+        label: 'HSK-DATA',
+        child: Image.asset(
+          assetPath!,
+          width: 380,
+          height: 112,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
     return Row(
       children: [
         Container(
@@ -657,9 +767,13 @@ class _LoadingScreen extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const ShimmerBox(
-                  width: AppSize.loadingMark,
-                  height: AppSize.loadingMark,
+                const AnimatedEntry(
+                  child: Image(
+                    image: AssetImage('assets/3.png'),
+                    width: 112,
+                    height: 112,
+                    fit: BoxFit.contain,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.x4),
                 const ShimmerBox(
@@ -729,7 +843,7 @@ class _AuthErrorScreen extends StatelessWidget {
             glowIntensity: 0.2,
             shineMode: ShineTriggerMode.onPress,
             child: TextButton(
-              onPressed: () => FirebaseAuth.instance.signOut(),
+              onPressed: signOutWithNotificationCleanup,
               child: const Text('Sign out'),
             ),
           ),

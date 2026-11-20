@@ -5,9 +5,11 @@ mixin _HomeScreen on State<HskDataShell> {
   HskDataShell get widget;
 
   ProfileController get _profileController;
+  ProfilePhotoController get _profilePhotoController;
   set _selectedTab(int value);
   bool get _balanceVisible;
   set _balanceVisible(bool value);
+  WalletController get _walletController;
 
   // The data-plan flow can pass a selected plan into the service form.
   // ignore: unused_element_parameter
@@ -16,6 +18,7 @@ mixin _HomeScreen on State<HskDataShell> {
   Widget _transactionTile(TransactionItem transaction);
 
   Widget _homePage() {
+    final l10n = _appL10n(context);
     final scheme = Theme.of(context).colorScheme;
     return CustomScrollView(
       key: const ValueKey('home'),
@@ -36,35 +39,25 @@ mixin _HomeScreen on State<HskDataShell> {
                 child: Hero(tag: 'wallet-balance-card', child: _balanceCard()),
               ),
               const SizedBox(height: AppSpacing.x6),
-              const SectionHeader(title: 'Quick actions'),
+              SectionHeader(title: l10n.quickActions),
               const SizedBox(height: AppSpacing.x2),
               _quickActions(),
               const SizedBox(height: AppSpacing.x6),
-              const SectionHeader(title: 'What do you need today?'),
+              SectionHeader(title: l10n.whatNeedToday),
               const SizedBox(height: AppSpacing.x3),
               _serviceGrid(),
               const SizedBox(height: AppSpacing.x6),
-              _promotionBanner(scheme),
+              if (widget.isPreview) _promotionBanner(scheme),
               const SizedBox(height: AppSpacing.x6),
               SectionHeader(
-                title: 'Recent activity',
-                action: 'See all',
+                title: l10n.recentActivity,
+                action: l10n.seeAll,
                 onAction: () => setState(() => _selectedTab = 1),
               ),
               const SizedBox(height: AppSpacing.x1),
-              ..._HskDataShellState._transactions
-                  .take(2)
-                  .toList()
-                  .asMap()
-                  .entries
-                  .map(
-                    (entry) => AnimatedEntry(
-                      delay: Duration(milliseconds: 60 * entry.key),
-                      child: _transactionTile(entry.value),
-                    ),
-                  ),
+              ..._recentActivityTiles(),
               const SizedBox(height: AppSpacing.x3),
-              _demoFootnote(),
+              if (widget.isPreview) _demoFootnote(),
             ]),
           ),
         ),
@@ -73,6 +66,7 @@ mixin _HomeScreen on State<HskDataShell> {
   }
 
   Widget _homeHeader() {
+    final l10n = _appL10n(context);
     final scheme = Theme.of(context).colorScheme;
     final fullName = _profileController.profile?.fullName.trim() ?? '';
     return Row(
@@ -89,7 +83,7 @@ mixin _HomeScreen on State<HskDataShell> {
               ),
               const SizedBox(height: AppSpacing.x1),
               Text(
-                'Hello${fullName.isEmpty ? '' : ', $fullName'} 👋',
+                l10n.helloUser(fullName.isEmpty ? '' : fullName),
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
             ],
@@ -99,15 +93,27 @@ mixin _HomeScreen on State<HskDataShell> {
           color: scheme.primary,
           glowIntensity: 0.18,
           shineMode: ShineTriggerMode.onPress,
-          child: IconButton.filledTonal(
-            onPressed: () => setState(() => _selectedTab = 3),
-            tooltip: 'Open profile',
-            style: IconButton.styleFrom(
-              backgroundColor: scheme.surface,
-              foregroundColor: scheme.onSurface,
-              fixedSize: const Size(48, 48),
+          child: Semantics(
+            button: true,
+            label: 'Open profile',
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => setState(() => _selectedTab = 3),
+              child: CircleAvatar(
+                key: const ValueKey('home-profile-avatar'),
+                radius: 28,
+                backgroundColor: scheme.primaryContainer,
+                backgroundImage: _profilePhotoController.photoPath == null
+                    ? null
+                    : FileImage(File(_profilePhotoController.photoPath!)),
+                child: _profilePhotoController.photoPath == null
+                    ? Icon(
+                        Icons.person_outline_rounded,
+                        color: scheme.onPrimaryContainer,
+                      )
+                    : null,
+              ),
             ),
-            icon: const Icon(Icons.person_outline_rounded),
           ),
         ),
       ],
@@ -116,14 +122,64 @@ mixin _HomeScreen on State<HskDataShell> {
 
   String _greeting() {
     final hour = DateTime.now().hour;
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
+    final l10n = _appL10n(context);
+    if (hour < 12) return l10n.goodMorning;
+    if (hour < 17) return l10n.goodAfternoon;
+    return l10n.goodEvening;
+  }
+
+  void _showWalletFundingNotice() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Wallet funding'),
+        content: const Text(
+          'Wallet funding is not available yet. No payment has been made.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _balanceCard({bool walletActions = false}) {
+    if (!widget.isPreview) {
+      if (_walletController.summaryLoading &&
+          _walletController.summary == null) {
+        return const WalletDataShimmer(itemCount: 0);
+      }
+      if (_walletController.summaryError != null &&
+          _walletController.summary == null) {
+        return WalletDataError(
+          message: 'Could not load your wallet balance.',
+          onRetry: _walletController.refreshSummary,
+        );
+      }
+      final summary = _walletController.summary;
+      if (summary == null) {
+        return const WalletDataShimmer(itemCount: 0);
+      }
+      return BalanceCard(
+        balanceVisible: _balanceVisible,
+        balanceKobo: summary.balanceKobo,
+        isPreview: false,
+        onVisibilityChanged: (visible) =>
+            setState(() => _balanceVisible = visible),
+        addMoneyLabel: walletActions ? 'Fund' : 'Add money',
+        sendMoneyLabel: walletActions ? 'Transfer' : 'Send money',
+        onAddMoney: _showWalletFundingNotice,
+        onSendMoney: () => _openService(_HskDataShellState._services[4]),
+      );
+    }
+
     return BalanceCard(
       balanceVisible: _balanceVisible,
+      balanceKobo: 2450000,
+      isPreview: true,
       onVisibilityChanged: (visible) =>
           setState(() => _balanceVisible = visible),
       addMoneyLabel: walletActions ? 'Fund' : 'Add money',
@@ -296,6 +352,39 @@ mixin _HomeScreen on State<HskDataShell> {
         ],
       ),
     );
+  }
+
+  List<Widget> _recentActivityTiles() {
+    if (widget.isPreview) {
+      return _HskDataShellState._transactions
+          .take(2)
+          .map(_transactionTile)
+          .toList();
+    }
+    if (_walletController.transactionsLoading &&
+        _walletController.transactions.isEmpty) {
+      return const [WalletDataShimmer(itemCount: 2)];
+    }
+    if (_walletController.transactionsError != null &&
+        _walletController.transactions.isEmpty) {
+      return [
+        WalletDataError(
+          message: 'Could not load recent activity.',
+          onRetry: _walletController.refreshTransactions,
+        ),
+      ];
+    }
+    if (_walletController.transactions.isEmpty) {
+      return [
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.x4),
+          child: Text('No transactions yet.'),
+        ),
+      ];
+    }
+    return _walletController.transactions.take(2).map((transaction) {
+      return _transactionTile(transactionItemFromWallet(transaction));
+    }).toList();
   }
 
   Widget _demoFootnote() {

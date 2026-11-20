@@ -15,13 +15,6 @@ class PreferencesScreen extends StatefulWidget {
 }
 
 class _PreferencesScreenState extends State<PreferencesScreen> {
-  static const _languageNames = <String, String>{
-    'en': 'English',
-    'ha': 'Hausa (coming soon)',
-    'yo': 'Yoruba (coming soon)',
-    'ig': 'Igbo (coming soon)',
-  };
-
   bool _loading = true;
   bool _hideBalance = true;
   bool _reduceVisualEffects = false;
@@ -60,13 +53,15 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
     } on PlatformException catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError = error.message ?? 'Preferences are unavailable.';
+        _loadError =
+            error.message ?? _appL10n(context).couldNotLoadPreferences;
         _loading = false;
       });
     } on MissingPluginException catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError = 'Preferences are unavailable: ${error.message}';
+        _loadError =
+            '${_appL10n(context).couldNotLoadPreferences} ${error.message}';
         _loading = false;
       });
     }
@@ -89,17 +84,20 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
 
   Future<void> _setLanguage(String? language) async {
     if (language == null || language == _languageCode) return;
-    if (language != 'en') return;
     final previous = _languageCode;
-    setState(() => _languageCode = language);
+    final l10n = _appL10n(context);
     try {
       await widget.settingsStore.writeLanguageCode(language);
+      if (mounted) setState(() => _languageCode = language);
     } on PlatformException catch (error) {
       if (mounted) setState(() => _languageCode = previous);
-      _showError(error.message ?? 'Could not save the language preference.');
+      _showError(error.message ?? l10n.couldNotSaveLanguage);
+    } on StateError catch (error) {
+      if (mounted) setState(() => _languageCode = previous);
+      _showError(error.message);
     } on MissingPluginException catch (error) {
       if (mounted) setState(() => _languageCode = previous);
-      _showError('Could not save the language preference: ${error.message}');
+      _showError('${l10n.couldNotSaveLanguage} ${error.message}');
     }
   }
 
@@ -279,7 +277,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
         try {
           await SettingsStore().clearAll();
         } catch (_) {}
-        await FirebaseAuth.instance.signOut();
+        await signOutWithNotificationCleanup();
         _showMessage('Your account has been deleted.');
       }
     } on FirebaseFunctionsException catch (error) {
@@ -350,17 +348,18 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
 
   Widget _preferences() {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = _appL10n(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _groupHeading(context, 'APPEARANCE'),
+        _groupHeading(context, l10n.appearanceSection),
         AppCard(
           child: DropdownButtonFormField<ThemeMode>(
             initialValue: _themeMode,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Theme',
-              prefixIcon: Icon(Icons.brightness_6_outlined),
+            decoration: InputDecoration(
+              labelText: l10n.theme,
+              prefixIcon: const Icon(Icons.brightness_6_outlined),
             ),
             items: ThemeMode.values
                 .map(
@@ -378,19 +377,28 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
           child: DropdownButtonFormField<String>(
             initialValue: _languageCode,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Language',
-              prefixIcon: Icon(Icons.language_rounded),
+            decoration: InputDecoration(
+              labelText: l10n.language,
+              prefixIcon: const Icon(Icons.language_rounded),
             ),
-            items: _languageNames.entries
-                .map(
-                  (entry) => DropdownMenuItem(
-                    value: entry.key,
-                    enabled: entry.key == 'en',
-                    child: Text(entry.value),
-                  ),
-                )
-                .toList(),
+            items: [
+              DropdownMenuItem(
+                value: 'en',
+                    child: Text(l10n.englishLanguage),
+              ),
+              DropdownMenuItem(
+                value: 'ha',
+                child: Text(l10n.hausaLanguage),
+              ),
+              DropdownMenuItem(
+                value: 'yo',
+                child: Text(l10n.yorubaLanguage),
+              ),
+              DropdownMenuItem(
+                value: 'ig',
+                child: Text(l10n.igboLanguage),
+              ),
+            ],
             onChanged: _setLanguage,
           ),
         ),
@@ -402,13 +410,12 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
             0,
           ),
           child: Text(
-            'English is available now. Hausa, Yoruba and Igbo are prepared '
-            'for future localization.',
+            l10n.languageReviewNotice,
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
         const SizedBox(height: AppSpacing.x6),
-        _groupHeading(context, 'PRIVACY'),
+        _groupHeading(context, l10n.privacySection),
         AppCard(
           padding: EdgeInsets.zero,
           child: GlowEffect(
@@ -422,7 +429,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
                 Icons.visibility_off_outlined,
                 color: scheme.primary,
               ),
-              title: const Text('Hide balance by default'),
+              title: Text(l10n.hideBalance),
               subtitle: const Text(
                 'Hide your balance when opening Home and Wallet',
               ),
@@ -446,7 +453,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
                 Icons.motion_photos_off_rounded,
                 color: scheme.primary,
               ),
-              title: const Text('Reduce visual effects'),
+              title: Text(l10n.reduceVisualEffects),
               subtitle: const Text(
                 'Disable shine and glow animations throughout the app',
               ),

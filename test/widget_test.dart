@@ -1,7 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:hsk_data/main.dart';
+import 'package:hsk_data/l10n/generated/app_localizations.dart';
+
+class _EnglishFallbackLocalizationDelegate<T> extends LocalizationsDelegate<T> {
+  const _EnglishFallbackLocalizationDelegate(this.delegate);
+
+  final LocalizationsDelegate<T> delegate;
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<T> load(Locale locale) => delegate.load(const Locale('en'));
+
+  @override
+  bool shouldReload(_EnglishFallbackLocalizationDelegate<T> old) => false;
+}
 
 class _UnavailableLocalAuthentication extends LocalAuthentication {
   @override
@@ -23,12 +41,40 @@ class _MemoryPinRepository implements PinRepository {
   }
 
   @override
+  Future<void> changePin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    if (storedPin != currentPin) {
+      throw StateError('Current PIN is incorrect.');
+    }
+    storedPin = newPin;
+  }
+
+  @override
   Future<void> clear() async {
     storedPin = null;
   }
 
   @override
   Future<bool> verifyPin(String pin) async => storedPin == pin;
+}
+
+class _MemorySupportRepository implements SupportRepository {
+  String? submittedCategory;
+  String? submittedDescription;
+  String? submittedAppVersion;
+
+  @override
+  Future<void> submitReport({
+    required String category,
+    required String description,
+    required String appVersion,
+  }) async {
+    submittedCategory = category;
+    submittedDescription = description;
+    submittedAppVersion = appVersion;
+  }
 }
 
 class _MemoryProfileRepository implements ProfileRepository {
@@ -43,6 +89,24 @@ class _MemoryProfileRepository implements ProfileRepository {
   Future<ProfileDetails> updateProfile(ProfileDetails details) async {
     profile = details;
     return profile;
+  }
+}
+
+class _MemoryProfilePhotoRepository implements ProfilePhotoRepository {
+  String? photoPath;
+
+  @override
+  Future<String?> loadPhotoPath() async => photoPath;
+
+  @override
+  Future<String> savePhoto(String sourcePath) async {
+    photoPath = sourcePath;
+    return sourcePath;
+  }
+
+  @override
+  Future<void> removePhoto() async {
+    photoPath = null;
   }
 }
 
@@ -132,6 +196,52 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Hello, Updated Name 👋'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('uploaded profile photo appears on Home and Profile larger', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const imagePath = r'C:\test\avatar.png';
+    final photoController = ProfilePhotoController(
+      repository: _MemoryProfilePhotoRepository(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HskDataShell(
+          isPreview: true,
+          profilePhotoController: photoController,
+          profileController: ProfileController(
+            repository: _MemoryProfileRepository(
+              const ProfileDetails(fullName: 'Photo Test'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await photoController.savePhoto(imagePath);
+    await tester.pump();
+
+    final homeAvatar = tester.widget<CircleAvatar>(
+      find.byKey(const ValueKey('home-profile-avatar')),
+    );
+    expect((homeAvatar.backgroundImage as FileImage).file.path, imagePath);
+
+    await tester.tap(find.text('Profile'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final profileAvatar = tester.widget<CircleAvatar>(
+      find.byKey(const ValueKey('profile-avatar-image')),
+    );
+    expect(profileAvatar.radius, 48);
+    expect(find.byKey(const ValueKey(imagePath)), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -287,6 +397,60 @@ void main() {
     },
   );
 
+  testWidgets('app lock checks the PIN at launch and after app resume', (
+    tester,
+  ) async {
+    final settings = SettingsStore(inMemory: true);
+    await settings.clearAll();
+    await settings.writeBiometricEnabled(true);
+    await settings.writeLockTimeoutMinutes(0);
+    final pins = _MemoryPinRepository()..storedPin = '1234';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppLockGate(
+          settingsStore: settings,
+          pinRepository: pins,
+          localAuthentication: _UnavailableLocalAuthentication(),
+          child: const Scaffold(body: Text('Private account content')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('HSK-DATA is locked'), findsOneWidget);
+    expect(find.text('Private account content'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), '1234');
+    await tester.tap(find.text('Unlock with PIN'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Private account content'), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('HSK-DATA is locked'), findsOneWidget);
+    expect(find.text('Private account content'), findsNothing);
+
+    for (var attempt = 0; attempt < 5; attempt++) {
+      await tester.enterText(find.byType(TextField), '0000');
+      await tester.tap(find.text('Unlock with PIN'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      find.text(
+        'Too many incorrect attempts. App unlock is paused for 15 minutes.',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('notification preferences persist in preview memory', (
     tester,
   ) async {
@@ -321,6 +485,51 @@ void main() {
     switches = tester.widgetList<SwitchListTile>(find.byType(SwitchListTile));
     expect(switches.elementAt(1).value, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('language selector changes and persists app locale', (
+    tester,
+  ) async {
+    final store = SettingsStore(inMemory: true);
+    await store.clearAll();
+    await store.readLanguageCode();
+    addTearDown(store.clearAll);
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<Locale>(
+        valueListenable: SettingsStore.localeNotifier,
+        builder: (context, locale, _) => MaterialApp(
+          locale: locale,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            _EnglishFallbackLocalizationDelegate<MaterialLocalizations>(
+              GlobalMaterialLocalizations.delegate,
+            ),
+            _EnglishFallbackLocalizationDelegate<WidgetsLocalizations>(
+              GlobalWidgetsLocalizations.delegate,
+            ),
+            _EnglishFallbackLocalizationDelegate<CupertinoLocalizations>(
+              GlobalCupertinoLocalizations.delegate,
+            ),
+          ],
+          home: PreferencesScreen(settingsStore: store, isPreview: true),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Theme'), findsOneWidget);
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hausa').last);
+    await tester.pumpAndSettle();
+
+    expect(SettingsStore.localeNotifier.value, const Locale('ha'));
+    expect(await store.readLanguageCode(), 'ha');
+    expect(find.text('Harshe'), findsOneWidget);
   });
 
   testWidgets('reduce visual effects preference persists and updates live', (
@@ -378,7 +587,7 @@ void main() {
 
     expect(find.text('Hide balance by default'), findsOneWidget);
     expect(
-      find.textContaining('Hausa, Yoruba and Igbo are prepared'),
+      find.textContaining('Some translations are machine-translated'),
       findsOneWidget,
     );
     await tester.tap(find.byType(DropdownButtonFormField<ThemeMode>));
@@ -430,21 +639,61 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
 
     expect(find.text('WhatsApp support'), findsOneWidget);
-    expect(find.textContaining('support@example.com'), findsOneWidget);
+    expect(find.text(SupportConfig.email), findsOneWidget);
+    expect(find.textContaining('+234 901 2892640'), findsOneWidget);
     expect(find.text('1.0.0+1'), findsOneWidget);
     await tester.tap(find.text('Will a payment be made from this app?'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('No provider is connected'), findsOneWidget);
+    expect(
+      find.textContaining('No real airtime or bill payment'),
+      findsOneWidget,
+    );
 
     await tester.ensureVisible(find.text('Report a problem'));
     await tester.tap(find.text('Report a problem'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Prepare email draft'));
+    await tester.tap(find.text('Send report'));
     await tester.pump();
     expect(
       find.text('Describe the problem in at least 10 characters.'),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('support report submits validated details through repository', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = _MemorySupportRepository();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReportProblemScreen(
+          repository: repository,
+          appVersion: '1.2.3+4',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextFormField),
+      'The service form failed during submission.',
+    );
+    await tester.tap(find.text('Send report'));
+    await tester.pumpAndSettle();
+
+    expect(repository.submittedCategory, 'Service issue');
+    expect(
+      repository.submittedDescription,
+      'The service form failed during submission.',
+    );
+    expect(repository.submittedAppVersion, '1.2.3+4');
+    expect(find.text('Report sent'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

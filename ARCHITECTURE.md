@@ -2,19 +2,18 @@
 
 ## 1. Purpose and current status
 
-HSK-DATA is a Flutter application whose planned product covers airtime, mobile
-data, bills, wallet activity, transfers, and support. The implemented
-production-facing flow includes Firebase initialization, phone authentication,
-server-side account provisioning, profile loading and edits, PIN security, and
-account deletion.
+HSK-DATA is a Flutter application for airtime, mobile data, bills, wallet
+activity, internal transfers, and support. The authenticated flow uses Firebase
+callables for profile, wallet, catalog, transaction, PIN, and account-deletion
+operations. Firestore denies all client-side reads and writes.
 
-Payment collection, airtime and bill fulfilment, bank transfers, transaction
-history, and support integrations are not implemented. The server reports
-payments as disabled, and Firestore denies all client-side reads and writes.
-The authenticated shell is reachable after account provisioning; its balances,
-plans, transactions, and service reviews remain static preview data and never
-represent real accounts or payments. `SKIP_AUTH_FOR_DEV=true` is a separate
-debug-only route for developing the shell without authentication.
+A server-owned wallet and ledger are implemented with a deterministic mock
+provider by default. The mock provider is for development and does not fulfil
+real airtime or bills, collect funds, or represent real money. Payment
+collection, production provider integration, bank transfers, and support
+integrations are not implemented. `SKIP_AUTH_FOR_DEV=true` is a separate
+debug-only route for developing the shell without authentication; its sample
+data is not used by authenticated screens.
 
 ## 2. High-level architecture
 
@@ -36,14 +35,16 @@ debug-only route for developing the shell without authentication.
                                                                      │ HTTPS
 ┌────────────────────────────────────────────────────────────────────▼───┐
 │ Firebase Cloud Functions (Node.js 22, TypeScript)                       │
-│  ├─ getPaymentSetupStatus: authenticated status; payments disabled       │
-│  └─ ensureAccountProfile: validates auth claims and provisions profile   │
+│  ├─ wallet/catalog/transaction callables; mock provider by default        │
+│  ├─ reconciliation schedule; emulator-only test funding                  │
+│  └─ profile, PIN, and account-deletion callables                          │
 │                     │                                                   │
 │                     │ Firebase Admin SDK                                │
 │                     ▼                                                   │
 │               Cloud Firestore                                           │
 │               ├─ users/{uid}                                            │
 │               └─ accountNumbers/{number}                                │
+│               └─ wallets/{uid}                                          │
 └─────────────────────────────────────────────────────────────────────────┘
 
 Other planned but not connected systems: payment processor, airtime/bill
@@ -65,6 +66,13 @@ client in the current implementation.
 | `lib/screens/` | Authentication, account-ready, tab shell, Home, Activity, Wallet, Profile, and service-form screens. |
 | `lib/firebase_options.dart` | Compile-time Firebase configuration and emulator selection. |
 | `functions/src/index.ts` | Callable Cloud Functions and server-side account setup. |
+| `functions/src/data-pricing.ts` | Validates regular/special data prices and selects the effective server-side price. |
+| `functions/src/customer-password.ts` | Validates customer phone/password input and creates/verifies salted scrypt password hashes. |
+| `lib/admin_main.dart` and `lib/admin/` | Separate Flutter web admin portal entry point and interface. |
+| `functions/src/wallet-model.ts` | Shared server-side wallet, ledger, transaction, and catalog record types. |
+| `functions/src/transaction-idempotency.ts` | Stable per-user idempotency document IDs. |
+| `functions/src/limits.ts` | Central per-transaction, daily, and per-minute purchase limits. |
+| `functions/scripts/seed-catalog.cjs` | Seeds sample airtime, data, electricity, and TV catalog records into the Firestore emulator. |
 | `functions/package.json` | Functions dependencies, Node version, build and lint scripts. |
 | `functions/tsconfig.json` | Strict TypeScript configuration; compiles `src` to `lib`. |
 | `firebase.json` | Firebase emulator ports, Firestore rules path, Functions source/runtime, and predeploy build. |
@@ -111,15 +119,31 @@ Emulator mode is controlled by `USE_FIREBASE_EMULATORS`; the host is
 emulator. For a USB-connected Android device using ADB reverse, the README
 uses `127.0.0.1`.
 
-`FIREBASE_PROJECT_ID` is read as a compile-time value and defaults to
-`demo-hsk-data`. It is validated at startup and is used by both configured and
-emulator Firebase options. When emulator mode is enabled without real Firebase
-values, the options class uses placeholder app identifiers.
+`FIREBASE_PROJECT_ID` and `FIREBASE_STORAGE_BUCKET` are read as compile-time
+values and have no real-mode defaults. Supply all values through
+`--dart-define-from-file=lib/firebase_options.local.json` or individual
+`--dart-define` flags; the local file and `.firebaserc` are Git-ignored. The
+project ID is validated when supplied. The `demo-hsk-data` project and bucket
+are fallback values only in explicit emulator mode, which also uses placeholder
+app identifiers. The README contains the real-mode `flutter run` and release
+APK build commands.
 The emulator ports in `firebase.json` are Auth `9099`, Firestore `8080`, and
 Functions `5001`; the emulator UI is `4000`. The README documents starting
 these emulators and forwarding those ports to a USB device.
 
-The Functions runtime is Node.js 22. Firebase deployment runs
+All Functions v2 exports inherit the single global region `us-central1` set in
+`functions/src/index.ts`. The `reconcileProcessingTransactions` schedule runs
+every five minutes in that region. Deploying it creates its Cloud Scheduler job
+and requires the project's Cloud Scheduler API and billing-enabled Firebase
+plan; this repository does not include a deployed-job verification.
+
+The Functions runtime is Node.js 22, set in both `firebase.json` and
+`functions/package.json`. The current mock setup requires no secrets. Its only
+optional provider setting is `WALLET_PROVIDER`, which defaults to `mock`;
+mock payments and transfers are rejected outside the emulator, and no live
+provider adapter is implemented. `FUNCTIONS_EMULATOR` is supplied by the
+Functions runtime and is not a deploy-time setting to configure manually.
+Firebase deployment runs
 `npm --prefix functions run build` as a predeploy step. TypeScript is compiled
 from `functions/src` into `functions/lib`.
 
@@ -136,34 +160,46 @@ main()
               └─ authStateChanges()
                   ├─ waiting ──> loading screen
                   ├─ error ──> authentication error screen
-                  ├─ no user ──> phone sign-in screen
+                      ├─ no user ──> phone/password sign-in or verified-phone recovery
                   └─ signed-in user
                       └─ ensureAccountProfile callable
-                          ├─ error ──> account setup error screen
-                          ├─ new account ──> welcome ── Continue ──> shell
-                          └─ returning account ────────────────> shell
+                              ├─ no password or verified-phone recovery ──> set password
+                              ├─ error ──> account setup error screen
+                              ├─ new account ──> welcome ── Continue ──> shell
+                              └─ returning account ────────────────> shell
 ```
 
 ### Phone sign-in
 
-`_PhoneSignInScreen` is a stateful widget. It validates the phone number using
-an international `+`-prefixed format, requests an SMS code through
-`FirebaseAuth.verifyPhoneNumber`, and then accepts a six-digit code. Firebase
-Auth errors are shown in the screen. The verification callback can also sign
-in automatically when Firebase completes phone verification on the device.
+`_PhoneSignInScreen` offers phone/password sign-in for returning customers and
+phone verification by SMS for account creation or password recovery. Phone
+verification uses `FirebaseAuth.verifyPhoneNumber` and accepts a six-digit
+code; Firebase can also complete verification automatically on supported
+devices. A successful phone verification is the proof of ownership required
+to create or reset the password.
 
-The screen uses Firebase Authentication's phone credential flow; it does not
-implement a local password or store an authentication token itself. Emulator
-SMS codes are generated by the Auth emulator and are not sent as real SMS.
+The customer password is validated and stored server-side as a salted scrypt
+hash in `customerCredentials/{uid}`. It is never stored in Firebase Auth or
+the Flutter app. `signInWithCustomerPassword` checks the phone/password pair,
+tracks failed attempts, locks after five failures for 15 minutes, and returns a
+Firebase custom token on success. A verified-phone session must set or reset
+the password, then exchanges to a password-authenticated custom-token session.
+Firebase Auth persistence keeps that session signed in across app restarts, so
+ordinary returns do not send an SMS. Forgot-password recovery requires phone
+verification again. Emulator SMS codes are not real SMS messages.
 
 ### Profile provisioning
 
 After `authStateChanges()` supplies a signed-in user,
 `_AccountProvisioningScreen` calls the `ensureAccountProfile` HTTPS callable.
 It checks the returned account number, phone number and first-account flag.
-New accounts see a short welcome screen before continuing to `HskDataShell`;
-returning accounts go directly to the shell. The shell loads the profile via
-`getProfile` before showing Home. Provisioning errors offer retry.
+It then checks `customerPasswordStatus`. New phone-authenticated accounts must
+set a password before continuing. A verified-phone recovery session must set a
+new password; the server returns a custom token so the app switches back to
+password sign-in without another SMS. Returning password sessions go directly
+to the shell. New accounts see a short welcome screen before continuing to
+`HskDataShell`. The shell loads the profile via `getProfile` before showing
+Home. Provisioning errors offer retry.
 
 The profile shown to the user includes a copyable HSK-DATA account identifier
 and, for phone-authenticated accounts, the verified phone number. The
@@ -176,17 +212,28 @@ transfer.
 
 `functions/src/index.ts` initializes the Firebase Admin SDK once and exports
 callables for payment status, account provisioning/deletion, PIN setup/status/
-verification, and profile retrieval/update:
+verification, profile retrieval/update, wallet/catalog reads, purchases,
+internal transfers, recipient lookup, and emulator-only test funding.
 
 ### `getPaymentSetupStatus`
 
 - Requires an authenticated Firebase user.
-- Returns `transactionsEnabled: false`.
-- Reports airtime/bill and payment collection providers as
-  `not_configured`.
-- Does not connect to a provider or initiate a payment.
-- The Flutter client currently does not call this function; the disabled
-  status is enforced in the function response and in the app's current UX.
+- Identifies the configured airtime/bill adapter (`WALLET_PROVIDER`, default
+  `mock`). The mock adapter is enabled only in the Functions emulator.
+- Reports payment collection as `not_configured`. The mock provider never
+  collects funds or fulfils a real service.
+- In the emulator, reports mock wallet transactions as enabled while
+  clarifying that they do not move real money. Outside the emulator with the
+  mock adapter, it reports transactions unavailable and explains that service
+  is not available yet.
+
+`createPurchase` rejects mock-provider service fulfillment outside the
+Functions emulator before verifying a PIN or mutating a wallet. Internal
+HSK-DATA transfers are first-party ledger movements and do not use the service
+provider adapter; they remain callable in production with authentication,
+App Check, PIN verification, and funded wallet balances. They do not send
+money to a bank. No production wallet-funding method is currently implemented,
+so real users cannot yet add funds through the app.
 
 ### `ensureAccountProfile`
 
@@ -198,9 +245,11 @@ verification, and profile retrieval/update:
 - Runs a Firestore transaction against `users/{uid}` and a candidate
   `accountNumbers/{accountNumber}` document.
 - If the user profile already exists, validates that it has an account number,
-  refreshes the phone number and `updatedAt`, and returns the existing number.
+  refreshes the phone number and `updatedAt`, lazily creating its zero-balance
+  wallet if missing, and returns the existing number.
 - Otherwise generates a random 10-digit candidate, checks that it is not
-  reserved, then atomically creates both the reservation and user profile.
+  reserved, then atomically creates the reservation, user profile, and
+  zero-balance wallet.
 - Tries up to ten candidate numbers. A missing account number on an existing
   profile results in a `data-loss` error; exhausting candidates results in a
   `resource-exhausted` error.
@@ -217,7 +266,88 @@ users/{uid}
 accountNumbers/{accountNumber}
   uid: string
   createdAt: server timestamp
+
+wallets/{uid}
+  balanceKobo: 0
+  currency: "NGN"
+  updatedAt: server timestamp
 ```
+
+Wallet balances are represented as safe integer kobo values. The server model
+also defines append-only ledger entry fields, transaction states and fields,
+active catalog item fields, and a deterministic SHA-256 document ID for each
+`(uid, idempotencyKey)` pair. Purchase ceilings and rate limits are centralized
+in `functions/src/limits.ts`.
+
+### Wallet and transaction callables
+
+- `getWalletSummary`, `listTransactions`, and `getCatalog` require
+  authentication and return only the caller's wallet and transactions or active
+  catalog items. Catalog and transaction records are accessed through the Admin
+  SDK; client Firestore rules remain deny-all.
+- Data catalog items use `priceKobo` as the regular price and an optional
+  `specialPriceKobo` as the shared special-account price. `getCatalog` returns
+  the price appropriate to the signed-in user's `users/{uid}.isSpecialAccount`
+  status. It does not disclose the unused price to the customer.
+- `createPurchase` accepts service details, an idempotency key, and a PIN.
+  Prices are loaded from an active catalog item on the server. For data plans,
+  the purchase transaction also reads the user's special-account status and
+  charges the matching price. The charged price and whether the special price
+  applied are stored in the transaction, so future edits do not change its
+  history. A Firestore transaction atomically checks limits and idempotency,
+  debits the wallet, and writes a debit ledger record plus a `processing`
+  transaction. The provider is called only after that transaction commits.
+  Confirmed failures refund through a second wallet/ledger transaction;
+  ambiguous outcomes remain processing.
+- `getAdminDataPlans`, `listAdminUsers`, `searchAdminUsers`,
+  `updateDataPlanPricing`, and `setSpecialAccountStatus` require a Firebase
+  Auth custom claim `admin: true`. They expose data-plan prices and user
+  account status to staff, allow exact regular/shared-special prices, and
+  toggle a user's special-account status. Price values are positive whole
+  kobo; a special price cannot exceed the regular price. Each change and its
+  before/after values are written to `auditEvents` in the same Firestore
+  transaction as the update. The trusted `functions/scripts/set-admin-claim.cjs`
+  operator script grants or revokes the initial claim; no client or callable
+  can self-assign administrator access.
+- `lib/admin_main.dart` is a separate Flutter web entry point. It requires a
+  Firebase Web app ID and App Check reCAPTCHA v3 site key in production, uses
+  SMTP-delivered email OTP for verified administrator accounts, refreshes the
+  signed-in user's token to check `admin: true`, and calls only the admin
+  callables. OTP codes are short-lived, attempt-limited, rate-limited per
+  administrator, and stored as keyed hashes. The SMTP and hash secrets are
+  only bound to the backend callables. It provides data-plan price
+  editing and a paginated user list with exact phone/UID lookup and special
+  account controls. Firebase Web/App Check settings must be configured before
+  production sign-in.
+- Provider adapters implement airtime, data, bill payments, and status checks.
+  The deterministic mock succeeds normally, fails for destinations ending in
+  `0000`, and remains pending for destinations ending in `9999`.
+- `reconcileProcessingTransactions` runs every five minutes. It checks
+  processing transactions older than two minutes, refunds confirmed failures
+  once, and moves unknown outcomes older than 24 hours to `needs_review` with
+  an admin alert record.
+- `lookupRecipient` returns only a masked account name. `createTransfer`
+  verifies the PIN and atomically debits/credits both wallets with two ledger
+  entries and one idempotent transfer record. This is an internal HSK-DATA
+  transfer, not an external bank payout.
+- `devCreditWallet` is DEV ONLY and refuses to run outside the Functions
+  emulator. It credits a fixed ₦1,000 amount with a wallet-funding transaction
+  and ledger entry; the client cannot choose the credited amount.
+- Per-transaction, per-UTC-day, and per-minute limits are configured in
+  `functions/src/limits.ts`. Account deletion is blocked while the wallet has a
+  positive balance or a transaction is processing. Ledger and transaction
+  records are retained.
+
+The emulator catalog seed is run from a second PowerShell window while the
+Firestore emulator is running:
+
+```powershell
+$env:FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080"
+$env:GCLOUD_PROJECT = "demo-hsk-data"
+npm --prefix functions run seed:catalog
+```
+
+The seeder refuses to run without `FIRESTORE_EMULATOR_HOST`.
 
 ### `getProfile` and `updateProfile`
 
@@ -247,26 +377,44 @@ identifiers provisioned by `ensureAccountProfile`.
   minutes; lockout errors include the remaining time. A successful check clears
   the counter and lock. Existing version `v1` SHA-256 records remain accepted
   and upgrade to scrypt after a successful check.
+- PIN creation/change, successful legacy-hash upgrade, and failed-PIN lockout
+  events are appended to the server-only `auditEvents` collection in the same
+  Firestore transaction as the corresponding PIN state update.
 - `hasTransactionPinStored` reads PIN presence from the authenticated
   server-owned profile. Signed-in clients do not use local PIN data to
   authorize.
+
+### Security audit events
+
+- `auditEvents` is written only through the Admin SDK; deny-all Firestore rules
+  prevent client reads and writes.
+- PIN changes/lockouts and profile changes are audited atomically with their
+  successful state changes. Account deletion is audited after Firebase Auth
+  confirms deletion; audit-write failures are logged and do not reverse a
+  completed Auth deletion.
+- Records contain only `event`, `result`, and a server-generated `timestamp`.
+  They do not contain names, email addresses, phone numbers, PINs, or profile
+  field values.
 
 ### `deleteAccount`
 
 - Requires an authenticated user and recent authentication on the initial
   request.
+- Blocks deletion if the wallet has a positive balance or a transaction is
+  processing. Financial ledger and transaction records are never deleted.
 - A Firestore transaction removes the profile, retires its account-number
   reservation and removes the UID from that reservation. It writes a pending
   Auth-deletion marker before calling Firebase Auth.
 - If Auth deletion fails, a retry can use the marker to finish without
   repeating the recent-auth check. The marker is cleared when Auth deletion
   succeeds or the user is already absent.
-- Audit writes are best-effort; failures are logged and do not undo deletion.
+- The account-deletion audit write is best-effort after Auth deletion; failures
+  are logged and do not undo deletion.
 
 `firestore.rules` denies all reads and writes from mobile/web clients. No
-transaction or payment collections are currently defined by the app or rules.
-Any future client data access must be designed deliberately; do not loosen the
-rules broadly to enable it.
+wallet, ledger, transaction, or catalog collection is readable or writable by
+mobile/web clients. Any future client data access must be designed deliberately;
+do not loosen the rules broadly to enable it.
 
 ## 7. App Check and trust boundaries
 
@@ -276,6 +424,10 @@ rules broadly to enable it.
   debug runs, and Play Integrity for non-debug runs.
 - In emulator mode, the app connects directly to local Firebase emulators and
   skips App Check activation.
+- For real-project debug testing, register the Android debug token shown in
+  the Android logs under Firebase Console > App Check > Android app > Manage
+  debug tokens. Never commit or distribute that token. Production release
+  builds use Play Integrity; the README documents the verification steps.
 - Authentication establishes the user identity. The server derives `uid` and
   phone number from the verified callable request rather than trusting those
   values supplied as arbitrary request fields.
@@ -285,15 +437,18 @@ rules broadly to enable it.
   `users/{uid}` and verified server-side with transactional attempt limits.
   Legacy salted SHA-256 records upgrade after a successful verification.
   Secure local storage is used only for the explicit no-Firebase preview path.
+- Customer password sign-in attempts are rate-limited per account/source-IP and
+  source-IP window. The Firestore `expiresAt` TTL policy cleans up hashed
+  rate-limit records; deploy the field override in `firestore.indexes.json`.
 - Biometric preference and app-lock timeout settings are local device settings;
   they do not replace authentication or server authorization.
 - Provider credentials are not part of the Flutter app. The README requires
   eventual provider secrets to be stored as Firebase Functions secrets.
 
-App Check and authentication do not themselves make a future payment flow
-safe. Production payments still require provider-side verification, signed
-webhooks, idempotency, transaction-state handling, reversals, reconciliation,
-fraud controls, and applicable KYC/compliance work.
+App Check and authentication do not themselves make a production payment flow
+safe. Real payments still require provider-side verification, signed webhooks,
+reversals, production alerting, fraud controls, and applicable KYC/compliance
+work.
 
 ## 8. UI implementation and the preview code
 
@@ -306,49 +461,53 @@ animation helpers.
 
 `HskDataShell` contains a four-tab Home, Activity, Wallet, and Profile
 interface. It defines service tiles for airtime, data, electricity, TV,
-transfers, and airtime-to-cash. Data bundles, balances, and transaction rows
-are static in-memory sample values. Service forms validate basic inputs and
-show a preview dialog stating that no payment will be made. Profile options
-include callable-backed Personal Details and server-verified PIN security,
-alongside local biometric and app-lock preferences.
+transfers, and airtime-to-cash. Authenticated Home, Activity, Wallet, and
+service-plan screens use callable-backed wallet, transaction, and catalog
+data. Static balances, plans, transaction rows, and preview dialogs are
+limited to the explicit development preview. Profile options include
+callable-backed Personal Details and server-verified PIN security, alongside
+local biometric and app-lock preferences.
 Notifications and preferences are saved locally (in memory in debug preview
 mode). Preferences apply the theme immediately, keep English selected while
 listing future language options, and hide balances by default. Help & support
 includes local FAQs, email-draft reporting, and placeholder contact and legal
 screens; replace all placeholder values and text before release. Account
 deletion uses the `deleteAccount` callable to remove the profile, retire the
-account-number reservation, and delete the Firebase Auth user. These features
-do not enable payment behavior.
+account-number reservation, and delete the Firebase Auth user. Transactions in the authenticated app use the server-side mock provider until
+a real provider and payment-collection integration are configured.
 
 The normal authenticated branch reaches `HskDataShell` after provisioning;
 first-time accounts continue through a brief welcome. Developers can launch a
 separate preview shell with
 `--dart-define=SKIP_AUTH_FOR_DEV=true` in debug builds. Its static balances,
 plans, and transaction rows are not fetched from Firebase and do not grant any
-payment capabilities. Service forms preserve basic validation and show a
-review sheet followed by an explicit preview that no payment will be made.
+payment capabilities. Authenticated service forms submit callable-backed
+requests; preview forms show a review sheet followed by an explicit preview
+that no payment will be made.
 
 ## 9. Implemented versus planned capabilities
 
 | Capability | Current implementation |
 | --- | --- |
 | Flutter Android app shell and light/dark theme | Implemented; sample shell is debug-preview-only. |
-| Firebase initialization and local emulator routing | Implemented; project ID is a validated compile-time `FIREBASE_PROJECT_ID` (default `demo-hsk-data`). |
-| Phone authentication | Implemented through Firebase Auth. |
+| Firebase initialization and local emulator routing | Implemented; real project ID and bucket must be supplied at compile time, with demo defaults only in emulator mode. |
+| Customer authentication | Phone verification for registration/recovery; phone and password for returning sign-ins. Passwords are salted scrypt hashes stored server-side; failed logins lock for 15 minutes after five attempts. |
 | Account profile creation/retrieval | Implemented as authenticated callables; account-number allocation uses a Firestore transaction. |
 | Personal profile edits | Implemented through authenticated, App Check-enforced Admin SDK callables with server-side field validation. |
 | Transaction PIN | Server-side scrypt verification with a 15-minute lock after five failed attempts; successful legacy SHA-256 verification upgrades the hash. Preview PIN data remains local. |
 | Biometric unlock and app-lock timeout | Local device settings with biometric availability fallback; not server authorization. |
 | Theme, language, and balance preferences | Theme and balance visibility apply locally; English is current, future languages are listed but not translated. |
-| Account deletion | Implemented with recent-auth checks, retryable Auth deletion, account-number retirement, profile removal and best-effort audit logging. |
+| Account deletion | Implemented with recent-auth checks, retryable Auth deletion, wallet/pending-transaction guards, account-number retirement, profile removal and best-effort audit logging. |
 | Help, legal and report flows | Local FAQs and app version; support contacts/legal content are placeholders and reports only prepare an email draft. |
 | Client Firestore access | Denied by rules; no app-side Firestore reads/writes. |
 | App Check | Configured for Android; callable enforcement is skipped in emulator mode. |
-| Payment setup status | Callable returns disabled/not configured; no payment is initiated. |
-| Airtime, data, electricity and TV fulfilment | Not integrated. UI preview data is static and preview-only. |
-| Wallet balance and transaction history | No live data model or backend; preview values are static. |
-| Bank transfer / virtual account | Not integrated; generated number is only an internal identifier. |
-| Provider webhooks, reconciliation, refunds/reversals | Not implemented. |
+| Payment setup status | Callable reports mock wallet fulfilment only in the emulator; in production, the mock adapter is refused and payment collection remains unconfigured. |
+| Airtime, data, electricity and TV | Server purchase callables use active catalog prices; the mock adapter is emulator-only and real fulfilment requires a configured live adapter. |
+| Admin data pricing and special accounts | Flutter web portal and admin-claim-protected backend callables support regular/shared-special data prices and special-account controls with audit records; Firebase Web/App Check production configuration is deployment-specific. |
+| Wallet and ledger | Callable reads, integer-kobo wallet mutations, append-only ledger entries, server-side PIN checks, and transaction limits are implemented. |
+| Transactions | Internal transfers are callable atomic ledger movements. Airtime/data/bill purchases remain emulator-mock-only; provider failures refund once and unresolved requests are reconciled. |
+| Bank transfer / virtual account | Not integrated; bank transfer remains unavailable and account numbers are internal identifiers. |
+| Real payment collection and provider webhooks | Not implemented; required before handling real funds or production fulfilment. |
 | Support chat | Placeholder dialog only in the preview UI. |
 
 ## 10. Build, run, and verification
@@ -367,8 +526,9 @@ and run with `USE_FIREBASE_EMULATORS=true` plus the appropriate
 `FIREBASE_EMULATOR_HOST`. The emulator project is `demo-hsk-data`.
 
 The automated Flutter tests are in `test/`; they cover startup, profile updates,
-preview-only service forms, and selected security screens. Cloud Functions
-provide `build`, `lint`, and serial Node unit tests under `functions/test/`.
+preview-only service forms, and selected security screens. Cloud Functions provide `build`, `lint`, serial Node unit tests, and an
+emulator-only wallet integration suite under `functions/test/`. Run the latter
+with `$env:RUN_WALLET_EMULATOR_TESTS = "true"; npm --prefix functions run test:emulator`.
 
 For production preparation, follow the provider and Firebase prerequisites in
 `README.md`. In particular, deploy `firestore.rules` and Functions only after
@@ -379,18 +539,16 @@ on the server.
 
 Before the app can handle real value, the implementation needs, at minimum:
 
-1. Environment-specific Firebase credentials and production App Check
+1. Production Firebase credentials, production App Check, and deployment
    configuration.
-2. Server-backed wallet, ledger, transaction, and provider integrations; the
-   current payment service forms remain preview-only.
-3. A server-side transaction model with explicit pending, successful, failed,
-   and reversal states and idempotent request handling.
-4. Provider adapters implemented only in trusted server code, with secrets
-   stored in Firebase Functions secrets.
-5. Verified payment callbacks/webhooks and a reconciliation process.
-6. Emulator-backed integration tests for authentication, account-deletion
-   retries, transaction idempotency, provider failures, and webhook
-   verification.
+2. Replace or extend the mock adapter with a vetted provider integration and
+   server-only secrets; validate provider responses before enabling fulfilment.
+3. Implement payment collection and verified payment callbacks/webhooks before
+   accepting real wallet funding.
+4. Add operational alerting, reconciliation monitoring, reversals, fraud
+   controls, and applicable KYC/compliance work.
+5. Continue emulator-backed and production-like testing, including deletion
+   retries, idempotency, provider ambiguity, and concurrent wallet operations.
 
 These are future requirements, not behavior currently provided by the
 repository.

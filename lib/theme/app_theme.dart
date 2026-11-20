@@ -1,5 +1,21 @@
 part of '../main.dart';
 
+class _EnglishFallbackLocalizationDelegate<T>
+    extends LocalizationsDelegate<T> {
+  const _EnglishFallbackLocalizationDelegate(this.delegate);
+
+  final LocalizationsDelegate<T> delegate;
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<T> load(Locale locale) => delegate.load(const Locale('en'));
+
+  @override
+  bool shouldReload(_EnglishFallbackLocalizationDelegate<T> old) => false;
+}
+
 class HskDataApp extends StatefulWidget {
   const HskDataApp({
     super.key,
@@ -29,6 +45,7 @@ class _HskDataAppState extends State<HskDataApp> {
     try {
       final themeMode = await _settingsStore.readThemeMode();
       await _settingsStore.readReduceVisualEffects();
+      await _settingsStore.readLanguageCode();
       if (mounted) SettingsStore.themeModeNotifier.value = themeMode;
     } on PlatformException catch (error, stackTrace) {
       FlutterError.reportError(
@@ -55,15 +72,33 @@ class _HskDataAppState extends State<HskDataApp> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: SettingsStore.themeModeNotifier,
-      builder: (context, themeMode, _) => MaterialApp(
-        title: 'HSK-DATA',
-        debugShowCheckedModeBanner: false,
-        theme: _themeFor(Brightness.light),
-        darkTheme: _themeFor(Brightness.dark),
-        themeMode: themeMode,
-        home: widget.skipAuthForDev
-            ? const HskDataShell(isPreview: true)
-            : AuthGate(firebaseReady: widget.firebaseReady),
+      builder: (context, themeMode, _) =>
+          ValueListenableBuilder<Locale>(
+        valueListenable: SettingsStore.localeNotifier,
+        builder: (context, locale, _) => MaterialApp(
+          title: 'HSK-DATA',
+          debugShowCheckedModeBanner: false,
+          theme: _themeFor(Brightness.light),
+          darkTheme: _themeFor(Brightness.dark),
+          themeMode: themeMode,
+          locale: locale,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            _EnglishFallbackLocalizationDelegate<MaterialLocalizations>(
+              GlobalMaterialLocalizations.delegate,
+            ),
+            _EnglishFallbackLocalizationDelegate<WidgetsLocalizations>(
+              GlobalWidgetsLocalizations.delegate,
+            ),
+            _EnglishFallbackLocalizationDelegate<CupertinoLocalizations>(
+              GlobalCupertinoLocalizations.delegate,
+            ),
+          ],
+          home: widget.skipAuthForDev
+              ? const HskDataShell(isPreview: true)
+              : AuthGate(firebaseReady: widget.firebaseReady),
+        ),
       ),
     );
   }

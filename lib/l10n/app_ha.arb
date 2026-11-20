@@ -1,0 +1,78 @@
+{
+  "@@locale": "ha",
+  "homeTab": "Gida",
+  "activityTab": "Ayyuka",
+  "walletTab": "Walati",
+  "profileTab": "Bayanan martaba",
+  "goodMorning": "Ina kwana",
+  "goodAfternoon": "Ina yini",
+  "goodEvening": "Barka da yamma",
+  "helloUser": "Sannu, {name} 👋",
+  "@helloUser": {
+    "description": "Machine-translated; human review required.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "quickActions": "Ayyuka masu sauri",
+  "whatNeedToday": "Me kake buƙata yau?",
+  "recentActivity": "Ayyukan baya-bayan nan",
+  "seeAll": "Duba duka",
+  "walletTitle": "Walat ɗinka",
+  "walletSubtitle": "Taƙaitaccen bayani game da walat ɗinka.",
+  "moneyIn": "Kuɗin da ya shigo",
+  "moneyOut": "Kuɗin da ya fita",
+  "noTransactions": "Babu ciniki tukuna.",
+  "activityTitle": "Ayyuka",
+  "activitySubtitle": "Duk motsin kuɗinka a wuri guda.",
+  "filterAll": "Duka",
+  "filterSuccessful": "An yi nasara",
+  "filterPending": "Yana jira",
+  "filterFailed": "Ya gaza",
+  "filterReversed": "An mayar",
+  "filterUnderReview": "Ana dubawa",
+  "loadMore": "Ɗora ƙari",
+  "loading": "Ana lodawa…",
+  "noFilteredActivity": "Babu ayyukan {filter}",
+  "@noFilteredActivity": {
+    "description": "Machine-translated; human review required.",
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "sampleTransactionsPreview": "Misalan ciniki don samfoti ne kawai.",
+  "tryAnotherFilter": "Gwada wani tacewa don ganin misalan ayyuka.",
+  "transactionsWillAppear": "Cinikin ka zai bayyana a nan.",
+  "profileSubtitle": "Bayanan asusunka na HSK-DATA.",
+  "accountSection": "ASUSU",
+  "personalDetails": "Bayanan mutum",
+  "manageAccountInformation": "Sarrafa bayanan asusunka",
+  "security": "Tsaro",
+  "pinBiometricsSignin": "PIN, tantancewar halitta da shiga",
+  "notifications": "Sanarwa",
+  "chooseNotifications": "Zaɓi sanarwar da kake so",
+  "supportSection": "TAIMAKO",
+  "helpSupport": "Taimako da goyon baya",
+  "findAnswers": "Nemo amsoshi ko tuntube mu",
+  "preferencesSection": "ABUBUWAN DA KA FI SO",
+  "preferencesLabel": "Zaɓuɓɓuka",
+  "themeLanguagePrivacy": "Jigo, harshe da sirri",
+  "signOut": "Fita",
+  "appearanceSection": "BAYYANARWA",
+  "theme": "Jigo",
+  "language": "Harshe",
+  "languageReviewNotice": "An fassara wasu rubutu ta na'ura; mai magana da harshen asali ya duba su.",
+  "englishLanguage": "Turanci",
+  "hausaLanguage": "Hausa",
+  "yorubaLanguage": "Yarbanci",
+  "igboLanguage": "Igbo",
+  "privacySection": "SIRRI",
+  "hideBalance": "Ɓoye ma'auni ta tsohuwa",
+  "reduceVisualEffects": "Rage tasirin gani",
+  "couldNotSaveLanguage": "Ba a iya ajiye zaɓin harshe ba.",
+  "couldNotLoadPreferences": "Ba a iya samun saitunan zaɓi ba."
+}

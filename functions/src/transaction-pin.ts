@@ -25,6 +25,7 @@ interface PinUserRecord {
 export interface TransactionPinTransaction {
   get(uid: string): Promise<PinUserRecord | undefined>;
   merge(uid: string, values: Record<string, unknown>): void;
+  audit(event: "pin_changed" | "pin_lockout", result: string): void;
 }
 
 export interface TransactionPinStore {
@@ -117,6 +118,7 @@ export async function verifyTransactionPinData(
           transactionPinFailedAttempts: nextAttempts,
           transactionPinLockedUntil: currentTime + pinLockDurationMs,
         });
+        transaction.audit("pin_lockout", "verification");
         return { lockedForMs: pinLockDurationMs };
       }
 
@@ -132,15 +134,118 @@ export async function verifyTransactionPinData(
       transactionPinLockedUntil: null,
     };
     if (pinRecord.version !== "scrypt-v1") {
+      transaction.audit("pin_changed", "legacy_hash_upgraded");
+    }
+    if (pinRecord.version !== "scrypt-v1") {
       transaction.merge(uid, {
         transactionPin: {
           ...makeScryptPinRecord(pin),
         },
         ...resetState,
       });
-    } else {
+    } else if (
+      (typeof user?.transactionPinFailedAttempts === "number" &&
+        user.transactionPinFailedAttempts !== 0) ||
+      user?.transactionPinLockedUntil != null
+    ) {
       transaction.merge(uid, resetState);
     }
+    return { valid: true };
+  });
+
+  if ("lockedForMs" in outcome && typeof outcome.lockedForMs === "number") {
+    throw lockedError(outcome.lockedForMs);
+  }
+  return { valid: outcome.valid };
+}
+
+export async function storeTransactionPinData(
+  store: TransactionPinStore,
+  uid: string,
+  pin: string,
+): Promise<void> {
+  const transactionPin = makeTransactionPinRecord(pin);
+  await store.runTransaction(async (transaction) => {
+    const user = await transaction.get(uid);
+    if (user?.transactionPin != null) {
+      throw new HttpsError(
+        "failed-precondition",
+        "A transaction PIN already exists. Verify your current PIN to change it.",
+      );
+    }
+    transaction.merge(uid, {
+      transactionPin,
+      transactionPinFailedAttempts: 0,
+      transactionPinLockedUntil: null,
+    });
+    transaction.audit("pin_changed", "created");
+  });
+}
+
+export async function changeTransactionPinData(
+  store: TransactionPinStore,
+  uid: string,
+  currentPin: string,
+  newPin: string,
+  now: () => number = Date.now,
+): Promise<{ valid: boolean }> {
+  if (!/^\d{4}$/.test(currentPin) || !/^\d{4}$/.test(newPin)) {
+    throw new HttpsError(
+      "invalid-argument",
+      "PIN must be a four-digit number.",
+    );
+  }
+
+  const outcome = await store.runTransaction(async (transaction) => {
+    const user = await transaction.get(uid);
+    const currentTime = now();
+    const lockedUntil =
+      typeof user?.transactionPinLockedUntil === "number"
+        ? user.transactionPinLockedUntil
+        : Number.NaN;
+    if (Number.isFinite(lockedUntil) && lockedUntil > currentTime) {
+      return { lockedForMs: lockedUntil - currentTime };
+    }
+
+    const pinRecord = user?.transactionPin;
+    if (!pinRecord) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Create a transaction PIN before changing it.",
+      );
+    }
+
+    const lockExpired = Number.isFinite(lockedUntil);
+    if (!verifyPinRecord(currentPin, pinRecord)) {
+      const failedAttempts = lockExpired
+        ? 0
+        : typeof user.transactionPinFailedAttempts === "number"
+          ? user.transactionPinFailedAttempts
+          : 0;
+      const nextAttempts = failedAttempts + 1;
+      transaction.merge(uid, {
+        transactionPinFailedAttempts: nextAttempts,
+        transactionPinLockedUntil:
+          nextAttempts >= pinAttemptsBeforeLock
+            ? currentTime + pinLockDurationMs
+            : null,
+      });
+      if (nextAttempts >= pinAttemptsBeforeLock) {
+        transaction.audit("pin_lockout", "change_verification");
+      }
+      return nextAttempts >= pinAttemptsBeforeLock
+        ? { lockedForMs: pinLockDurationMs }
+        : { valid: false };
+    }
+
+    transaction.merge(uid, {
+      transactionPin: {
+        ...makeTransactionPinRecord(newPin),
+      },
+      transactionPinFailedAttempts: 0,
+      transactionPinLockedUntil: null,
+    });
+    transaction.audit("pin_changed", "updated");
     return { valid: true };
   });
 

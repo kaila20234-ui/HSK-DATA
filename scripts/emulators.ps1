@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$emulatorPorts = @(9099, 5001, 8080, 4000, 4400, 4500)
+$emulatorPorts = @(9099, 5001, 8080, 9199, 4000, 4400, 4500)
 $stoppedProcessIds = @{}
 
 if (-not (Test-Path -LiteralPath (Join-Path $JavaHome "bin\java.exe"))) {
@@ -60,7 +60,7 @@ try {
         throw "Functions build failed with exit code $LASTEXITCODE."
     }
 
-    & firebase emulators:start --project $ProjectId --only auth,firestore,functions --import ./emulator-data --export-on-exit ./emulator-data
+    & firebase emulators:start --project $ProjectId --only auth,firestore,functions,storage --import ./emulator-data --export-on-exit ./emulator-data
     if ($LASTEXITCODE -ne 0) {
         throw "Firebase emulators exited with code $LASTEXITCODE."
     }

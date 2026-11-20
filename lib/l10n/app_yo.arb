@@ -1,0 +1,78 @@
+{
+  "@@locale": "yo",
+  "homeTab": "Ilé",
+  "activityTab": "Ìṣe",
+  "walletTab": "Apamọwọ",
+  "profileTab": "Àkọọlẹ",
+  "goodMorning": "Ẹ káàrọ̀",
+  "goodAfternoon": "Ẹ káàsán",
+  "goodEvening": "Ẹ kúrọ̀lẹ́",
+  "helloUser": "Ẹ káàbọ̀, {name} 👋",
+  "@helloUser": {
+    "description": "Machine-translated; human review required.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "quickActions": "Àwọn iṣẹ́ kíákíá",
+  "whatNeedToday": "Kí ni o nílò lónìí?",
+  "recentActivity": "Àwọn ìṣe àìpẹ́",
+  "seeAll": "Wo gbogbo rẹ̀",
+  "walletTitle": "Apamọwọ rẹ",
+  "walletSubtitle": "Àkópọ̀ àlàyé apamọwọ rẹ.",
+  "moneyIn": "Owó tó wọlé",
+  "moneyOut": "Owó tó jáde",
+  "noTransactions": "Kò sí ìdúnàádúrà kankan síbẹ̀.",
+  "activityTitle": "Ìṣe",
+  "activitySubtitle": "Gbogbo ìṣíkiri owó rẹ ní ibi kan.",
+  "filterAll": "Gbogbo rẹ̀",
+  "filterSuccessful": "Ó ṣàṣeyọrí",
+  "filterPending": "Ń dúró",
+  "filterFailed": "Kò ṣàṣeyọrí",
+  "filterReversed": "A dá owó padà",
+  "filterUnderReview": "A ń ṣàyẹ̀wò",
+  "loadMore": "Gbé sí i",
+  "loading": "Ń gbé jáde…",
+  "noFilteredActivity": "Kò sí ìṣe {filter}",
+  "@noFilteredActivity": {
+    "description": "Machine-translated; human review required.",
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "sampleTransactionsPreview": "Àwọn àpẹẹrẹ ìdúnàádúrà jẹ́ fún àwòyẹ̀ nìkan.",
+  "tryAnotherFilter": "Gbìyànjú àlẹ̀mọ́ míì láti rí àpẹẹrẹ ìṣe rẹ.",
+  "transactionsWillAppear": "Àwọn ìdúnàádúrà rẹ yóò hàn níbí.",
+  "profileSubtitle": "Àlàyé àkọọlẹ HSK-DATA rẹ.",
+  "accountSection": "ÀKỌỌLẸ",
+  "personalDetails": "Àlàyé ara ẹni",
+  "manageAccountInformation": "Ṣàkóso àlàyé àkọọlẹ rẹ",
+  "security": "Ààbò",
+  "pinBiometricsSignin": "PIN, ìjẹ́rìí ẹ̀dá àti wíwọlé",
+  "notifications": "Ìfitónilétí",
+  "chooseNotifications": "Yan ohun tí o fẹ́ gba ìfitónilétí rẹ̀",
+  "supportSection": "ÌRÀNṢẸ́",
+  "helpSupport": "Ìrànlọ́wọ́ àti àtìlẹ́yìn",
+  "findAnswers": "Wá ìdáhùn tàbí kàn sí wa",
+  "preferencesSection": "ÀYÀN ÀYÀN RẸ",
+  "preferencesLabel": "Àwọn àyàn rẹ",
+  "themeLanguagePrivacy": "Àkòrí, èdè àti àṣírí",
+  "signOut": "Jáde",
+  "appearanceSection": "ÌRÍ",
+  "theme": "Àkòrí",
+  "language": "Èdè",
+  "languageReviewNotice": "Ẹ̀rọ ló túmọ̀ àwọn ìtumọ̀ kan; ẹni tó mọ èdè náà dáadáa gbọ́dọ̀ ṣàyẹ̀wò wọn.",
+  "englishLanguage": "Gẹ̀ẹ́sì",
+  "hausaLanguage": "Hausa",
+  "yorubaLanguage": "Yorùbá",
+  "igboLanguage": "Igbo",
+  "privacySection": "ÀṢÍRÍ",
+  "hideBalance": "Fi ìwọ̀ntúnwọ̀nsì pamọ́ nígbà gbogbo",
+  "reduceVisualEffects": "Dín ipa ìrí kù",
+  "couldNotSaveLanguage": "A kò lè fi àṣàyàn èdè pamọ́.",
+  "couldNotLoadPreferences": "A kò lè ṣí àwọn àṣàyàn."
+}

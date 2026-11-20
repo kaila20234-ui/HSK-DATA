@@ -4,6 +4,7 @@ abstract interface class PinRepository {
   Future<bool> hasPin();
   Future<bool> verifyPin(String pin);
   Future<void> savePin(String pin);
+  Future<void> changePin({required String currentPin, required String newPin});
   Future<void> clear();
 }
 
@@ -109,6 +110,46 @@ class SecurePinRepository implements PinRepository {
       key: _storageKey,
       value: 'v1:$salt:${_hash(pin, salt)}',
     );
+  }
+
+  @override
+  Future<void> changePin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    _validatePin(currentPin);
+    _validatePin(newPin);
+    if (Firebase.apps.isNotEmpty) {
+      if (FirebaseAuth.instance.currentUser == null) {
+        throw StateError("Can't change PIN right now, try again");
+      }
+      try {
+        await FirebaseFunctions.instance
+            .httpsCallable('changeTransactionPin')
+            .call({'currentPin': currentPin, 'newPin': newPin});
+        await _storage.write(key: _storageKey, value: 'server:v1');
+        return;
+      } on FirebaseFunctionsException catch (error) {
+        if (error.code == 'resource-exhausted' ||
+            error.code == 'permission-denied') {
+          throw StateError(error.message ?? 'Current PIN is incorrect.');
+        }
+        throw StateError("Can't change PIN right now, try again");
+      } on FirebaseAuthException {
+        throw StateError("Can't change PIN right now, try again");
+      } on PlatformException {
+        throw StateError("Can't change PIN right now, try again");
+      } on MissingPluginException {
+        throw StateError("Can't change PIN right now, try again");
+      } catch (_) {
+        throw StateError("Can't change PIN right now, try again");
+      }
+    }
+
+    if (!await _verifyLocalPin(currentPin)) {
+      throw StateError('Current PIN is incorrect.');
+    }
+    await savePin(newPin);
   }
 
   @override

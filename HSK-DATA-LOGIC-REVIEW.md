@@ -165,8 +165,8 @@ Status describes the implementation in source. Where normal routing blocks acces
 | Transaction history | Preview only | Yes | Static transaction list. |
 | Profile photo | Working | No | Local camera/gallery, crop, copy, and remove. |
 | Personal details save | Working | Yes | `getProfile`/`updateProfile` callables exist; screen is unreachable in normal flow. |
-| PIN | Preview only | Yes for server copy | Local management and server store/verify paths exist; fallback is local and cannot authorize a payment. |
-| Biometrics | Not implemented | No | Toggle authenticates when enabled and is saved, but no app-lock flow uses it. |
+| PIN | Implemented | Yes | Signed-in users store and verify a scrypt-hashed PIN server-side with attempt lockout; local hashing is limited to no-Firebase preview mode. |
+| Biometrics | Implemented | No | Device biometrics protect the optional app lock; the transaction PIN is the fallback. |
 | Notifications settings | Preview only | Yes for delivery | Preferences persist locally; push registration/delivery is NOT IMPLEMENTED. |
 | Help/support | Preview only | No | FAQ is local; contact values are placeholders; report prepares an email draft. |
 | Theme | Working | No | System/light/dark modes are saved locally. |
@@ -176,10 +176,11 @@ Status describes the implementation in source. Where normal routing blocks acces
 
 ## 6. SECURITY CHECK
 
-- **Client-controlled money values:** Amounts are entered and checked client-side; data-plan prices are hardcoded in the client; balance and history are static. There is no transaction callable to validate or execute them. Server-side amount and price validation is **NOT IMPLEMENTED**.
-- **PIN verification:** The client calls server PIN functions but falls back to the local hash on Function/Auth/platform errors. If the server explicitly returns `valid: false`, `SecurePinRepository.verifyPin` still checks the local hash and can return true. No attempt counter, cooldown, or lockout was found in the PIN repository or `verifyTransactionPin`.
-- **Keys/secrets:** Source uses compile-time Firebase app configuration values, not embedded provider credentials. The workspace scan found no `google-services.json`, `GoogleService-Info.plist`, service-account file, or obvious private-key/payment-secret string in first-party source/config. The example Firebase file contains placeholders. `.gitignore` ignores local Firebase options, `.firebaserc`, and debug logs, but does **not** explicitly ignore Google service files or service-account JSON.
-- **Commit status:** Cannot be confirmed; the workspace has no `.git` metadata. It was not possible to inspect tracked files or repository history.
+- **Firestore and Storage rules:** Firestore denies all client reads and writes. Storage allows customers to access only their own profile image and restricts uploads to images no larger than 5 MiB. Emulator rule tests cover these policies.
+- **Callable protection:** Functions enforce App Check outside emulator mode and derive customer identity from verified Firebase Auth. Password sign-in limits attempts to five per account/IP pair and 120 per source IP per 15-minute window; rate-limit records contain hashed identifiers, expire through the Firestore TTL policy, and throttling is audited.
+- **Credentials and PINs:** Customer passwords use salted scrypt hashes and are compared in constant time. Server PINs use salted scrypt, transaction-based attempt lockout, and legacy SHA-256 records are upgraded after successful verification. Local PIN hashing is restricted to no-Firebase preview mode.
+- **Client-controlled money values:** Wallet flows are backed by server-side validation and ledger logic in Cloud Functions; production payment-provider integration and verification still require separate deployment/configuration.
+- **Secrets and dependency checks:** CI runs Gitleaks and `npm audit` for Functions dependencies. CI also runs Firestore and Storage rules tests against the Firebase emulators.
 
 ## 7. CODE QUALITY
 
@@ -208,7 +209,7 @@ npm --prefix functions run build: passed (tsc).
 npm --prefix functions run lint: failed â€” 'eslint' is not recognized as an internal or external command.
 ```
 
-ESLint is not listed in `functions/package.json` dependencies/devDependencies. No Functions or emulator tests are present.
+The security workflow runs Functions tests, dependency auditing, secret scanning, and Firebase rules emulator tests on pushes and pull requests.
 
 ### Known bugs, TODOs, and placeholders
 
@@ -238,8 +239,8 @@ System reduced motion suppresses shine and leaves a static low-intensity glow. â
 | 2 | Make project ID a real configuration value and validate it. | Current code hardcodes `demo-hsk-data`; the example's project-ID key is ignored. | Small |
 | 3 | Remove the network selector from Transfer and test each service form. | Transfer currently inherits the network-required default. | Small |
 | 4 | Implement server-owned payment flows, pricing, ledger, idempotency, and provider verification. | All payment surfaces are previews; client amounts/prices cannot be trusted. | Large |
-| 5 | Add PIN throttling/lockout, use a password-hardening hash, and remove local fallback as server authorization. | Four-digit PIN verification currently has no lockout and can accept a local match after server rejection. | Medium |
-| 6 | Add Functions callable and emulator integration tests. | Current tests do not exercise backend validation, App Check, deletion, or emulator connectivity. | Medium |
+| 5 | Keep production App Check, Firestore TTL, and deployed rules enabled and verified for each Firebase project/platform. | Repository configuration alone does not apply Firebase Console settings or deploy security policies. | Small |
+| 6 | Add Functions callable and emulator integration tests. | Current tests do not exercise every callable, App Check production enforcement, deletion, or provider integration. | Medium |
 | 7 | Implement app-lock lifecycle behavior using biometric and timeout settings. | The preferences are saved but do not lock/unlock the app. | Medium |
 | 8 | Make deletion retries and audit failures observable and safely recoverable. | Firestore deletion commits before Auth deletion; audit failures are silently ignored. | Medium |
 | 9 | Implement push registration and delivery for notification preferences. | Current toggles only persist local booleans. | Large |

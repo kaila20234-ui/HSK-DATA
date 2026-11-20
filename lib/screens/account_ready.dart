@@ -4,6 +4,8 @@ typedef _ProvisionedAccount = ({
   String accountNumber,
   String phoneNumber,
   bool isNewAccount,
+  bool hasPassword,
+  bool passwordRecoverySession,
 });
 
 class _AccountProvisioningScreen extends StatefulWidget {
@@ -20,6 +22,7 @@ class _AccountProvisioningScreenState
     extends State<_AccountProvisioningScreen> {
   late Future<_ProvisionedAccount> _profile = _createOrLoadProfile();
   bool _welcomeContinued = false;
+  bool _passwordSetupCompleted = false;
 
   Future<_ProvisionedAccount> _createOrLoadProfile() async {
     final response = await FirebaseFunctions.instance
@@ -33,10 +36,29 @@ class _AccountProvisioningScreenState
         isNewAccount is! bool) {
       throw StateError('The account service returned an invalid profile.');
     }
+
+    final isDevEmulatorAccount =
+        useFirebaseEmulators && widget.user.phoneNumber == null;
+    final passwordStatus = await FirebaseFunctions.instance
+        .httpsCallable('customerPasswordStatus')
+        .call<Map<String, dynamic>>();
+    final hasPassword = passwordStatus.data['hasPassword'];
+    if (hasPassword is! bool) {
+      throw StateError('The password service returned an invalid status.');
+    }
+
+    final token = await widget.user.getIdTokenResult();
+    final firebaseClaims = token.claims?['firebase'];
+    final signInProvider = firebaseClaims is Map
+        ? firebaseClaims['sign_in_provider']
+        : null;
     return (
       accountNumber: accountNumber,
       phoneNumber: phoneNumber,
       isNewAccount: isNewAccount,
+      hasPassword: hasPassword || isDevEmulatorAccount,
+      passwordRecoverySession:
+          signInProvider == 'phone' && !isDevEmulatorAccount,
     );
   }
 
@@ -64,13 +86,25 @@ class _AccountProvisioningScreenState
         final profile = snapshot.requireData;
         final isDevEmulatorAccount =
             useFirebaseEmulators && widget.user.phoneNumber == null;
+        if (!isDevEmulatorAccount &&
+            (!profile.hasPassword ||
+                (profile.passwordRecoverySession &&
+                    !_passwordSetupCompleted))) {
+          return _CustomerPasswordSetupScreen(
+            isRecovery: profile.hasPassword,
+            onPasswordSaved: () =>
+                setState(() => _passwordSetupCompleted = true),
+          );
+        }
         if (!profile.isNewAccount || _welcomeContinued) {
-          return HskDataShell(
-            phoneNumber: isDevEmulatorAccount
-                ? null
-                : widget.user.phoneNumber ?? profile.phoneNumber,
-            accountNumber: profile.accountNumber,
-            isPreview: false,
+          return AppLockGate(
+            child: HskDataShell(
+              phoneNumber: isDevEmulatorAccount
+                  ? null
+                  : widget.user.phoneNumber ?? profile.phoneNumber,
+              accountNumber: profile.accountNumber,
+              isPreview: false,
+            ),
           );
         }
         return _AccountReadyScreen(
@@ -84,6 +118,153 @@ class _AccountProvisioningScreenState
       },
     );
   }
+}
+
+class _CustomerPasswordSetupScreen extends StatefulWidget {
+  const _CustomerPasswordSetupScreen({
+    required this.isRecovery,
+    required this.onPasswordSaved,
+  });
+
+  final bool isRecovery;
+  final VoidCallback onPasswordSaved;
+
+  @override
+  State<_CustomerPasswordSetupScreen> createState() =>
+      _CustomerPasswordSetupScreenState();
+}
+
+class _CustomerPasswordSetupScreenState
+    extends State<_CustomerPasswordSetupScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _passwordController = TextEditingController();
+  final _confirmController = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _savePassword() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final response = await FirebaseFunctions.instance
+          .httpsCallable('setCustomerPassword')
+          .call<Map<String, dynamic>>({'password': _passwordController.text});
+      final customToken = response.data['customToken'];
+      if (customToken is! String || customToken.isEmpty) {
+        throw StateError('The password service returned an invalid session.');
+      }
+      await FirebaseAuth.instance.signInWithCustomToken(customToken);
+      widget.onPasswordSaved();
+    } on FirebaseFunctionsException catch (error) {
+      if (mounted) {
+        setState(() => _error = error.message ?? error.code);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = 'Could not save password: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _AuthScaffold(
+    child: Form(
+      key: _formKey,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _BrandMark(assetPath: 'assets/2.png'),
+          const SizedBox(height: AppSpacing.x8),
+          Text(
+            widget.isRecovery ? 'Reset your password' : 'Create your password',
+            style: Theme.of(context).textTheme.displaySmall,
+          ),
+          const SizedBox(height: AppSpacing.x2),
+          Text(
+            'Set a password for phone-number sign-in. You won’t need an SMS '
+            'code for ordinary sign-ins.',
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.x6),
+          TextFormField(
+            controller: _passwordController,
+            obscureText: true,
+            autofillHints: const [AutofillHints.newPassword],
+            decoration: const InputDecoration(
+              labelText: 'Password',
+              helperText:
+                  'At least 10 characters, including a letter and number.',
+              prefixIcon: Icon(Icons.lock_outline_rounded),
+            ),
+            validator: (value) {
+              if (value == null ||
+                  value.length < 10 ||
+                  value.length > 128 ||
+                  value.trim() != value ||
+                  !RegExp(r'[A-Za-z]').hasMatch(value) ||
+                  !RegExp(r'\d').hasMatch(value)) {
+                return 'Use 10–128 characters with at least one letter and number.';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: AppSpacing.x3),
+          TextFormField(
+            controller: _confirmController,
+            obscureText: true,
+            autofillHints: const [AutofillHints.newPassword],
+            decoration: const InputDecoration(
+              labelText: 'Confirm password',
+              prefixIcon: Icon(Icons.lock_outline_rounded),
+            ),
+            validator: (value) => value != _passwordController.text
+                ? 'Passwords do not match.'
+                : null,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppSpacing.x3),
+            _authNotice(
+              context: context,
+              icon: Icons.error_outline_rounded,
+              title: 'Could not save password',
+              message: _error!,
+              isError: true,
+            ),
+          ],
+          const SizedBox(height: AppSpacing.x6),
+          SizedBox(
+            width: double.infinity,
+            child: AppButton(
+              staggerIndex: 0,
+              onPressed: _busy ? null : _savePassword,
+              isLoading: _busy,
+              label: widget.isRecovery ? 'Save new password' : 'Set password',
+            ),
+          ),
+          Center(
+            child: TextButton.icon(
+              onPressed: _busy ? null : signOutWithNotificationCleanup,
+              icon: const Icon(Icons.logout_rounded),
+              label: const Text('Sign out'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _AccountReadyScreen extends StatelessWidget {
@@ -106,7 +287,18 @@ class _AccountReadyScreen extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _BrandMark(),
+          AnimatedEntry(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.medium),
+              child: Image.asset(
+                'assets/1.png',
+                width: 144,
+                height: 144,
+                fit: BoxFit.cover,
+                semanticLabel: 'HSK-DATA account mark',
+              ),
+            ),
+          ),
           const SizedBox(height: AppSpacing.x8),
           Text(
             isDevEmulatorAccount
@@ -144,7 +336,7 @@ class _AccountReadyScreen extends StatelessWidget {
               glowIntensity: 0.2,
               shineMode: ShineTriggerMode.onPress,
               child: TextButton.icon(
-                onPressed: () => FirebaseAuth.instance.signOut(),
+                onPressed: signOutWithNotificationCleanup,
                 icon: const Icon(Icons.logout_rounded),
                 label: const Text('Sign out'),
               ),

@@ -25,6 +25,9 @@ class SettingsStore {
   static final ValueNotifier<bool> reduceVisualEffectsNotifier = ValueNotifier(
     false,
   );
+  static final ValueNotifier<Locale> localeNotifier = ValueNotifier(
+    const Locale('en'),
+  );
 
   final bool inMemory;
 
@@ -60,7 +63,9 @@ class SettingsStore {
     final language = inMemory
         ? _previewSettings[_languageKey] as String?
         : (await SharedPreferences.getInstance()).getString(_languageKey);
-    return _supportedLanguageCodes.contains(language) ? language! : 'en';
+    final code = _supportedLanguageCodes.contains(language) ? language! : 'en';
+    localeNotifier.value = Locale(code);
+    return code;
   }
 
   Future<void> writeLanguageCode(String language) async {
@@ -73,10 +78,13 @@ class SettingsStore {
     }
     if (inMemory) {
       _previewSettings[_languageKey] = language;
+      localeNotifier.value = Locale(language);
       return;
     }
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(_languageKey, language);
+    final saved = await preferences.setString(_languageKey, language);
+    if (!saved) throw StateError('Could not save the language preference.');
+    localeNotifier.value = Locale(language);
   }
 
   Future<bool> readHideBalanceByDefault() async {
@@ -182,6 +190,9 @@ class SettingsStore {
       _previewSettings[storageKey] = enabled;
       return;
     }
+    if (Firebase.apps.isNotEmpty) {
+      await PushNotificationRepository().writePreference(key, enabled);
+    }
     final preferences = await SharedPreferences.getInstance();
     await preferences.setBool(storageKey, enabled);
   }
@@ -190,10 +201,12 @@ class SettingsStore {
     if (inMemory) {
       _previewSettings.clear();
       reduceVisualEffectsNotifier.value = false;
+      localeNotifier.value = const Locale('en');
       return;
     }
     final preferences = await SharedPreferences.getInstance();
     await preferences.clear();
     reduceVisualEffectsNotifier.value = false;
+    localeNotifier.value = const Locale('en');
   }
 }
