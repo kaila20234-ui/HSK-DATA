@@ -48,6 +48,7 @@ service-account*.json
 # Cloud Functions
 functions/node_modules/
 functions/lib/
+functions/scripts/catalog.production.json
 
 # Symbolication related
 app.*.symbols

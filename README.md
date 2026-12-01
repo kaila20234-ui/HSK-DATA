@@ -190,6 +190,43 @@ concurrent purchase balance protection. It also verifies support report
 storage, authentication-derived ownership, input validation, and the hourly
 submission limit. It refuses non-loopback emulator hosts.
 
+## Production catalog seeding
+
+The production seeder uses Firebase Application Default Credentials and
+requires an explicit project, `--confirm-production`, and an interactive
+confirmation. Authenticate with the intended operator account (for example,
+`gcloud auth application-default login`) and ensure it has Firestore read/write
+access to the target project.
+
+Copy the example file, replace every placeholder with approved catalog values,
+and set `active` deliberately:
+
+```powershell
+Copy-Item functions\scripts\catalog.production.example.json `
+  functions\scripts\catalog.production.json
+```
+
+From the repository root, review the printed field-by-field diff and type the
+exact project ID when prompted:
+
+```powershell
+$projectId = Read-Host "Production Firebase project ID"
+npm --prefix functions run seed:catalog:production -- `
+  --project $projectId `
+  --file scripts/catalog.production.json `
+  --confirm-production
+```
+
+The JSON contains an `items` array with `service`, `network`, `planCode`,
+`name`, `validity`, positive integer `priceKobo`, and boolean `active`.
+`specialPriceKobo` is optional, must be positive and no greater than
+`priceKobo`, and is removed from an existing item when omitted. Services are
+`airtime`, `data`, `electricity`, and `tv`. Each document ID is deterministic
+from its service, network, and plan code. The seeder only adds or updates those
+documents; it never deletes catalog documents. It refuses to run whenever
+`FIRESTORE_EMULATOR_HOST` is set. The example prices are placeholders and must
+not be used for live service.
+
 The Functions backend also has admin-only callables for listing data-plan
 prices, setting each plan's regular and shared special price in kobo, and
 listing/searching users and marking an existing user as a special account.

@@ -1,0 +1,24 @@
+{
+  "_warning": "EXAMPLE ONLY: all prices are placeholders. Replace them with approved production prices before use.",
+  "items": [
+    {
+      "service": "airtime",
+      "network": "mtn",
+      "planCode": "100",
+      "name": "MTN airtime 100 (PLACEHOLDER)",
+      "validity": "Instant",
+      "priceKobo": 10000,
+      "active": false
+    },
+    {
+      "service": "data",
+      "network": "mtn",
+      "planCode": "mtn-1gb-30d",
+      "name": "MTN 1 GB (PLACEHOLDER)",
+      "validity": "30 days",
+      "priceKobo": 10000,
+      "specialPriceKobo": 9000,
+      "active": false
+    }
+  ]
+}
