@@ -7,18 +7,9 @@ export type { ProviderAdapter, ProviderRequest, ProviderResult } from "./provide
 
 export function assertMockProviderIsEmulatorOnly(
   provider = process.env.WALLET_PROVIDER ?? "mock",
-  functionsEmulator = process.env.FUNCTIONS_EMULATOR,
-  cloudRunService = process.env.K_SERVICE,
-  firebaseDebugMode = process.env.FIREBASE_DEBUG_MODE,
+  isEmulatorRuntime = isFunctionsEmulatorRuntime(),
 ): void {
-  if (
-    provider === "mock" &&
-    !isFunctionsEmulatorRuntime(
-      functionsEmulator,
-      cloudRunService,
-      firebaseDebugMode,
-    )
-  ) {
+  if (provider === "mock" && !isEmulatorRuntime) {
     throw new HttpsError(
       "failed-precondition",
       "Service not available yet. Real airtime, bill, and transfer delivery is not configured.",

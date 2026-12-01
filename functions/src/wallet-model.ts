@@ -49,6 +49,7 @@ export interface IdempotencyRecord {
   idempotencyKey: string;
   transactionId: string;
   createdAt: unknown;
+  requestHash?: string;
 }
 
 export interface CatalogItemRecord {

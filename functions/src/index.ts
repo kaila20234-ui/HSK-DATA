@@ -2359,7 +2359,7 @@ export const devCreditWallet = onCall(
   async (request) => {
     // DEV ONLY: this callable is unavailable outside the Functions emulator.
     requireFunctionsEmulator(
-      process.env.FUNCTIONS_EMULATOR,
+      isFunctionsEmulatorRuntime(),
       "Test wallet funding is available only in the emulator.",
     );
     const uid = requireUid(request);

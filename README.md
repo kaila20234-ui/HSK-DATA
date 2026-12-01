@@ -300,8 +300,8 @@ admin email OTP.
 airtime, data, electricity, and TV purchases are refused outside the emulator
 until a live provider adapter is implemented and configured. Internal
 HSK-DATA-to-HSK-DATA transfers use atomic ledger entries and do not depend on
-that provider, but they are not bank payouts. `FUNCTIONS_EMULATOR` is managed
-by Firebase and should not be set manually in production.
+that provider, but they are not bank payouts. `FUNCTIONS_EMULATOR` is managed by Firebase. Never set `FUNCTIONS_EMULATOR`, `FIREBASE_DEBUG_MODE`, or
+`FIRESTORE_EMULATOR_HOST` in any `functions/.env*` file or deploy configuration.
 
 There is currently no production wallet-funding flow. New wallets start at
 zero balance, so users cannot practically make internal transfers until a
