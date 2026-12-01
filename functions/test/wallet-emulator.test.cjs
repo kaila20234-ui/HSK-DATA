@@ -6,6 +6,11 @@ const projectId = "demo-hsk-data";
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
 const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
 const functionsHost = process.env.FUNCTIONS_EMULATOR_HOST || "127.0.0.1:5001";
+const emulatorAppCheckToken = [
+  Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url"),
+  Buffer.from(JSON.stringify({ sub: "emulator-test-app" })).toString("base64url"),
+  "emulator-only",
+].join(".");
 
 for (const host of [authHost, firestoreHost, functionsHost]) {
   if (!/^(127\.0\.0\.1|localhost):\d+$/.test(host)) {
@@ -33,6 +38,7 @@ async function callable(name, token, data = {}) {
       headers: {
         "Content-Type": "application/json",
         "X-Forwarded-For": "127.0.0.1",
+        "X-Firebase-AppCheck": emulatorAppCheckToken,
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ data }),
@@ -52,7 +58,10 @@ async function publicCallable(name, data = {}) {
     `http://${functionsHost}/${projectId}/us-central1/${name}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Firebase-AppCheck": emulatorAppCheckToken,
+      },
       body: JSON.stringify({ data }),
     },
   );
@@ -246,7 +255,10 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
 
   const duplicate = await callable("createPurchase", sender.token, {
     service: "airtime",
-    details: purchaseDetails,
+    details: {
+      ...purchaseDetails,
+      phone: "+2348012345678",
+    },
     idempotencyKey: successKey,
     pin: "2468",
   });
@@ -355,7 +367,7 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
   const repeatedTransfer = await callable(
     "createTransfer",
     sender.token,
-    transferData,
+    { ...transferData, note: ` ${transferData.note} ` },
   );
   assert.equal(repeatedTransfer.transactionId, transfer.transactionId);
   await assert.rejects(

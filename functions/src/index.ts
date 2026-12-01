@@ -60,12 +60,16 @@ import {
   verifyTransactionPinData,
   type TransactionPinStore,
 } from "./transaction-pin.js";
-import { requireFunctionsEmulator } from "./runtime-guards.js";
+import {
+  isFunctionsEmulatorRuntime,
+  requireFunctionsEmulator,
+  shouldEnforceAppCheck,
+} from "./runtime-guards.js";
 
 initializeApp();
 setGlobalOptions({ region: "us-central1" });
 
-const enforceAppCheck = process.env.FUNCTIONS_EMULATOR !== "true";
+const enforceAppCheck = shouldEnforceAppCheck();
 const adminOtpHashSecret = defineSecret("ADMIN_OTP_HASH_SECRET");
 const adminSmtpHost = defineSecret("ADMIN_SMTP_HOST");
 const adminSmtpPort = defineSecret("ADMIN_SMTP_PORT");
@@ -85,7 +89,7 @@ const localAdminOtpHashSecret =
   "local-emulator-only-admin-otp-hash-secret-32";
 
 function getAdminOtpHashSecret(): string {
-  return process.env.FUNCTIONS_EMULATOR === "true"
+  return isFunctionsEmulatorRuntime()
     ? localAdminOtpHashSecret
     : adminOtpHashSecret.value();
 }
@@ -401,7 +405,7 @@ export const requestAdminEmailOtp = onCall(
 
     if (!shouldSend) return { accepted: true };
 
-    if (process.env.FUNCTIONS_EMULATOR === "true") {
+    if (isFunctionsEmulatorRuntime()) {
       return { accepted: true, debugCode: generatedOtp };
     }
 
@@ -546,7 +550,7 @@ export const getPaymentSetupStatus = onCall(
 
     const provider = process.env.WALLET_PROVIDER ?? "mock";
     const mockProviderInEmulator =
-      provider === "mock" && process.env.FUNCTIONS_EMULATOR === "true";
+      provider === "mock" && isFunctionsEmulatorRuntime();
     const transactionsEnabled = mockProviderInEmulator;
     return {
       transactionsEnabled,
@@ -577,7 +581,7 @@ export const ensureAccountProfile = onCall(
     const phoneNumber = resolveAccountProfilePhone(
       uid,
       request.auth?.token.phone_number,
-      process.env.FUNCTIONS_EMULATOR,
+      isFunctionsEmulatorRuntime() ? "true" : undefined,
     );
 
     const db = getFirestore();
@@ -1315,7 +1319,7 @@ async function sendTransactionNotification(
   amountKobo: number,
 ): Promise<void> {
   try {
-    if (process.env.FUNCTIONS_EMULATOR === "true") {
+    if (isFunctionsEmulatorRuntime()) {
       console.info("Skipping FCM delivery in the Functions emulator.", {
         transactionId,
         status,
