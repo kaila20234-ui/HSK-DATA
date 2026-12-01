@@ -1464,6 +1464,24 @@ function validateIdempotencyKey(value: unknown): string {
   return value;
 }
 
+function hashNormalizedRequest(value: unknown): string {
+  const serialized = JSON.stringify(value);
+  if (typeof serialized !== "string") {
+    throw new Error("Could not serialize normalized transaction request.");
+  }
+  return createHash("sha256").update(serialized).digest("hex");
+}
+
+function normalizeDetailsForHash(
+  details: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(details).sort(([left], [right]) =>
+      left < right ? -1 : left > right ? 1 : 0
+    ),
+  );
+}
+
 function validateDetails(value: unknown): Record<string, string> {
   if (
     typeof value !== "object" ||
@@ -1836,6 +1854,13 @@ export const createPurchase = onCall(
         "Choose an available catalog option.",
       );
     }
+    const requestHash = hashNormalizedRequest({
+      service,
+      ...(details.catalogItemId === undefined
+        ? { amountKobo: request.data?.amountKobo }
+        : { catalogItemId: details.catalogItemId }),
+      details: normalizeDetailsForHash(details),
+    });
     if (service === "airtime" || service === "data") {
       if (!details.phone || !details.network) {
         throw new HttpsError(
@@ -1875,6 +1900,21 @@ export const createPurchase = onCall(
     const created = await db.runTransaction(async (firestoreTransaction) => {
       const idempotencySnapshot = await firestoreTransaction.get(idempotencyRef);
       if (idempotencySnapshot.exists) {
+        const existingRequestHash = idempotencySnapshot.get("requestHash");
+        if (existingRequestHash !== undefined) {
+          if (typeof existingRequestHash !== "string") {
+            throw new HttpsError(
+              "data-loss",
+              "Transaction key request hash is invalid.",
+            );
+          }
+          if (existingRequestHash !== requestHash) {
+            throw new HttpsError(
+              "already-exists",
+              "This transaction key was already used for a different request.",
+            );
+          }
+        }
         const existingId = idempotencySnapshot.get("transactionId");
         if (typeof existingId !== "string") {
           throw new HttpsError("data-loss", "Transaction key record is invalid.");
@@ -1980,6 +2020,7 @@ export const createPurchase = onCall(
       firestoreTransaction.create(idempotencyRef, {
         uid,
         idempotencyKey,
+        requestHash,
         transactionId: transactionRef.id,
         createdAt: FieldValue.serverTimestamp(),
       });
@@ -2095,6 +2136,11 @@ export const createTransfer = onCall(
     ) {
       throw new HttpsError("invalid-argument", "Transfer note is invalid.");
     }
+    const requestHash = hashNormalizedRequest({
+      recipientAccountNumber,
+      amountKobo,
+      note: typeof note === "string" ? note.trim() : "",
+    });
     const idempotencyKey = validateIdempotencyKey(
       request.data?.idempotencyKey,
     );
@@ -2126,6 +2172,21 @@ export const createTransfer = onCall(
     const transfer = await db.runTransaction(async (transaction) => {
       const idempotencySnapshot = await transaction.get(idempotencyRef);
       if (idempotencySnapshot.exists) {
+        const existingRequestHash = idempotencySnapshot.get("requestHash");
+        if (existingRequestHash !== undefined) {
+          if (typeof existingRequestHash !== "string") {
+            throw new HttpsError(
+              "data-loss",
+              "Transaction key request hash is invalid.",
+            );
+          }
+          if (existingRequestHash !== requestHash) {
+            throw new HttpsError(
+              "already-exists",
+              "This transaction key was already used for a different request.",
+            );
+          }
+        }
         const existingId = idempotencySnapshot.get("transactionId");
         if (typeof existingId !== "string") {
           throw new HttpsError("data-loss", "Transaction key record is invalid.");
@@ -2236,6 +2297,7 @@ export const createTransfer = onCall(
       transaction.create(idempotencyRef, {
         uid,
         idempotencyKey,
+        requestHash,
         transactionId: transferRef.id,
         createdAt: FieldValue.serverTimestamp(),
       });

@@ -21,6 +21,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { FieldValue, getFirestore } = require("firebase-admin/firestore");
 const { makeCustomerPasswordRecord } = require("../lib/customer-password.js");
+const { idempotencyDocumentId } = require("../lib/transaction-idempotency.js");
 initializeApp({ projectId });
 const db = getFirestore();
 
@@ -237,6 +238,11 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
   });
   assert.equal(success.status, "success");
   assert.equal(success.amountKobo, 10000);
+  const purchaseIdempotencyRef = db
+    .collection("idempotencyKeys")
+    .doc(idempotencyDocumentId(sender.uid, successKey));
+  const purchaseIdempotency = await purchaseIdempotencyRef.get();
+  assert.match(purchaseIdempotency.get("requestHash"), /^[a-f0-9]{64}$/);
 
   const duplicate = await callable("createPurchase", sender.token, {
     service: "airtime",
@@ -245,6 +251,28 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     pin: "2468",
   });
   assert.equal(duplicate.transactionId, success.transactionId);
+  await assert.rejects(
+    callable("createPurchase", sender.token, {
+      service: "airtime",
+      details: { ...purchaseDetails, phone: "08012341111" },
+      idempotencyKey: successKey,
+      pin: "2468",
+    }),
+    (error) =>
+      error.code === "ALREADY_EXISTS" &&
+      error.message ===
+        "This transaction key was already used for a different request.",
+  );
+  await purchaseIdempotencyRef.update({
+    requestHash: FieldValue.delete(),
+  });
+  const legacyDuplicate = await callable("createPurchase", sender.token, {
+    service: "airtime",
+    details: { ...purchaseDetails, phone: "08012341111" },
+    idempotencyKey: successKey,
+    pin: "2468",
+  });
+  assert.equal(legacyDuplicate.transactionId, success.transactionId);
   assert.equal(
     (await callable("getWalletSummary", sender.token)).balanceKobo,
     90000,
@@ -330,6 +358,16 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     transferData,
   );
   assert.equal(repeatedTransfer.transactionId, transfer.transactionId);
+  await assert.rejects(
+    callable("createTransfer", sender.token, {
+      ...transferData,
+      amountKobo: transferData.amountKobo + 1,
+    }),
+    (error) =>
+      error.code === "ALREADY_EXISTS" &&
+      error.message ===
+        "This transaction key was already used for a different request.",
+  );
   assert.equal(
     (await callable("getWalletSummary", sender.token)).balanceKobo,
     60000,
