@@ -788,3 +788,25 @@ test("verified phone session can set a password and continue without SMS", {
   );
   assert.equal(typeof subsequentSignIn.customToken, "string");
 });
+
+test("recipient lookups are limited to 20 per user each hour", {
+  skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
+}, async () => {
+  const requester = await createUser();
+  const recipient = await createUser();
+  const profile = await callable("getProfile", recipient.token);
+
+  for (let lookup = 0; lookup < 20; lookup += 1) {
+    await callable("lookupRecipient", requester.token, {
+      accountNumber: profile.accountNumber,
+    });
+  }
+  await assert.rejects(
+    callable("lookupRecipient", requester.token, {
+      accountNumber: profile.accountNumber,
+    }),
+    (error) =>
+      error.code === "RESOURCE_EXHAUSTED" &&
+      error.message === "Recipient lookup limit reached. Try again later.",
+  );
+});

@@ -2094,6 +2094,38 @@ export const lookupRecipient = onCall({ enforceAppCheck }, async (request) => {
   }
 
   const db = getFirestore();
+  const now = Date.now();
+  const windowMillis = 60 * 60 * 1000;
+  const limitRef = db.collection("recipientLookupRateLimits").doc(uid);
+  await db.runTransaction(async (transaction) => {
+    const limitSnapshot = await transaction.get(limitRef);
+    const windowStart = limitSnapshot.get("windowStartedAt");
+    const previousCount = limitSnapshot.get("count");
+    const isCurrentWindow =
+      windowStart instanceof Timestamp &&
+      now - windowStart.toMillis() < windowMillis;
+    const count =
+      isCurrentWindow &&
+      typeof previousCount === "number" &&
+      Number.isSafeInteger(previousCount) &&
+      previousCount >= 0
+        ? previousCount
+        : 0;
+    if (count >= 20) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "Recipient lookup limit reached. Try again later.",
+      );
+    }
+
+    transaction.set(limitRef, {
+      windowStartedAt: isCurrentWindow
+        ? windowStart
+        : Timestamp.fromMillis(now),
+      count: count + 1,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
   const account = await db.collection("accountNumbers").doc(accountNumber).get();
   const recipientUid = account.get("uid");
   if (!account.exists || typeof recipientUid !== "string") {
