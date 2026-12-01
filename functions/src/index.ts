@@ -2396,6 +2396,16 @@ export const reconcileProcessingTransactions = onSchedule(
           transactionId: snapshot.id,
           errorName: error instanceof Error ? error.name : "unknown",
         });
+        try {
+          await markTransactionNeedsReview(snapshot.id);
+        } catch (reviewError) {
+          console.error("Could not mark wallet transaction for review.", {
+            transactionId: snapshot.id,
+            errorName: reviewError instanceof Error
+              ? reviewError.name
+              : "unknown",
+          });
+        }
       }
     }
   },
