@@ -477,6 +477,10 @@ test("security audit events cover PIN, profile, lockout, and account deletion wi
   const before = await db.collection("auditEvents").get();
   const existingIds = new Set(before.docs.map((document) => document.id));
   const user = await createUser();
+  const credentialsRef = db.collection("customerCredentials").doc(user.uid);
+  await credentialsRef.set(
+    makeCustomerPasswordRecord("account-delete-password"),
+  );
 
   await callable("changeTransactionPin", user.token, {
     currentPin: "2468",
@@ -497,6 +501,7 @@ test("security audit events cover PIN, profile, lockout, and account deletion wi
       }),
     );
   }
+  assert.equal((await credentialsRef.get()).exists, false);
   await callable("deleteAccount", user.token);
 
   const after = await db.collection("auditEvents").get();

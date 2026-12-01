@@ -2568,6 +2568,7 @@ export const deleteAccount = onCall({ enforceAppCheck }, async (request) => {
   const profileRef = db.collection("users").doc(uid);
   const deletionRef = db.collection("pendingAccountDeletions").doc(uid);
   const walletRef = db.collection("wallets").doc(uid);
+  const credentialsRef = db.collection("customerCredentials").doc(uid);
 
   try {
     await db.runTransaction(async (transaction) => {
@@ -2628,6 +2629,7 @@ export const deleteAccount = onCall({ enforceAppCheck }, async (request) => {
       if (profile.exists) {
         transaction.delete(profileRef);
       }
+      transaction.delete(credentialsRef);
 
       if (accountNumberRef && reservedNumber?.exists) {
         transaction.update(accountNumberRef, {
