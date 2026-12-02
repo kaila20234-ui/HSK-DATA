@@ -11,7 +11,7 @@ import {
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { getMessaging } from "firebase-admin/messaging";
 import { createTransport } from "nodemailer";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { setGlobalOptions } from "firebase-functions/v2";
 import { defineSecret } from "firebase-functions/params";
@@ -41,8 +41,16 @@ import {
   validateDataPrice,
   validateSpecialDataPrice,
 } from "./data-pricing.js";
-import { purchaseLimits, supportLimits } from "./limits.js";
+import {
+  purchaseLimits,
+  supportLimits,
+  walletFundingLimits,
+} from "./limits.js";
 import { idempotencyDocumentId } from "./transaction-idempotency.js";
+import {
+  createPaystackFundingService,
+  HttpPaystackClient,
+} from "./paystack-funding.js";
 import {
   getProviderAdapter,
   type ProviderRequest,
@@ -76,6 +84,18 @@ const adminSmtpPort = defineSecret("ADMIN_SMTP_PORT");
 const adminSmtpUser = defineSecret("ADMIN_SMTP_USER");
 const adminSmtpPassword = defineSecret("ADMIN_SMTP_PASSWORD");
 const adminSmtpFrom = defineSecret("ADMIN_SMTP_FROM");
+const paystackSecretKey = defineSecret("PAYSTACK_SECRET_KEY");
+const paystackWebhookSigningSecret = defineSecret(
+  "PAYSTACK_WEBHOOK_SIGNING_SECRET",
+);
+const paystackFunding = createPaystackFundingService({
+  db: getFirestore(),
+  client: new HttpPaystackClient(),
+  getSecretKey: () => paystackSecretKey.value(),
+  getSigningSecret: () => paystackWebhookSigningSecret.value(),
+  minAmountKobo: walletFundingLimits.minAmountKobo,
+  maxAmountKobo: walletFundingLimits.maxAmountKobo,
+});
 
 const adminEmailOtpSecrets = [
   adminOtpHashSecret,
@@ -539,7 +559,7 @@ export const verifyAdminEmailOtp = onCall(
 );
 
 export const getPaymentSetupStatus = onCall(
-  { enforceAppCheck },
+  { enforceAppCheck, secrets: [paystackSecretKey] },
   (request) => {
     if (!request.auth) {
       throw new HttpsError(
@@ -552,19 +572,88 @@ export const getPaymentSetupStatus = onCall(
     const mockProviderInEmulator =
       provider === "mock" && isFunctionsEmulatorRuntime();
     const transactionsEnabled = mockProviderInEmulator;
+    const paymentCollection = paystackSecretKey.value()
+      ? "paystack"
+      : "not_configured";
+    const paymentMessage = paymentCollection === "paystack"
+      ? "Paystack wallet funding is configured."
+      : "Payment collection is not configured.";
     return {
       transactionsEnabled,
       providers: {
         airtimeAndBills: provider,
-        paymentCollection: "not_configured",
+        paymentCollection,
       },
       message:
         provider === "mock" && !mockProviderInEmulator
-          ? "Service not available yet. Real airtime, bill, and transfer delivery is not configured. Payment collection is not configured."
+          ? `Service not available yet. Real airtime, bill, and transfer delivery is not configured. ${paymentMessage}`
           : transactionsEnabled
-          ? "Wallet transactions use the mock provider and do not move real money. Payment collection is not configured."
-          : "The configured wallet provider is unavailable. Payment collection is not configured.",
+          ? `Wallet transactions use the mock provider and do not move real money. ${paymentMessage}`
+          : `The configured wallet provider is unavailable. ${paymentMessage}`,
     };
+  },
+);
+
+export const initializeWalletFunding = onCall(
+  { enforceAppCheck, secrets: [paystackSecretKey] },
+  async (request) => {
+    const uid = requireUid(request);
+    const amountKobo = request.data?.amountKobo;
+    if (
+      typeof amountKobo !== "number" ||
+      !Number.isSafeInteger(amountKobo) ||
+      amountKobo < walletFundingLimits.minAmountKobo ||
+      amountKobo > walletFundingLimits.maxAmountKobo
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Funding amount must be between ₦100 and ₦100,000.",
+      );
+    }
+    const idempotencyKey = validateIdempotencyKey(
+      request.data?.idempotencyKey,
+    );
+    return paystackFunding.initialize(uid, { amountKobo, idempotencyKey });
+  },
+);
+
+export const verifyWalletFunding = onCall(
+  { enforceAppCheck, secrets: [paystackSecretKey] },
+  async (request) => {
+    const uid = requireUid(request);
+    const reference = request.data?.reference;
+    if (
+      typeof reference !== "string" ||
+      reference.length < 1 ||
+      reference.length > 128 ||
+      !/^[A-Za-z0-9_-]+$/.test(reference)
+    ) {
+      throw new HttpsError("invalid-argument", "Funding reference is invalid.");
+    }
+    return { credited: await paystackFunding.verify(uid, reference) };
+  },
+);
+
+export const paystackWebhook = onRequest(
+  {
+    secrets: [paystackSecretKey, paystackWebhookSigningSecret],
+  },
+  async (request, response) => {
+    try {
+      const status = await paystackFunding.handleWebhook(
+        request.rawBody,
+        request.get("Paystack-Signature"),
+        request.get("x-paystack-signature"),
+      );
+      response
+        .status(status)
+        .send(status === 401 ? "Unauthorized" : status === 400 ? "Bad request" : "OK");
+    } catch (error) {
+      console.error("Could not process Paystack webhook.", {
+        errorName: error instanceof Error ? error.name : "unknown",
+      });
+      response.status(500).send("Webhook processing failed.");
+    }
   },
 );
 
@@ -2507,6 +2596,14 @@ export const reconcileProcessingTransactions = onSchedule(
       }
     }
   },
+);
+
+export const reconcileFundingIntents = onSchedule(
+  {
+    schedule: "every 10 minutes",
+    secrets: [paystackSecretKey],
+  },
+  async () => paystackFunding.reconcile(),
 );
 
 export const hasTransactionPinStored = onCall(

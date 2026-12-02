@@ -303,9 +303,25 @@ HSK-DATA-to-HSK-DATA transfers use atomic ledger entries and do not depend on
 that provider, but they are not bank payouts. `FUNCTIONS_EMULATOR` is managed by Firebase. Never set `FUNCTIONS_EMULATOR`, `FIREBASE_DEBUG_MODE`, or
 `FIRESTORE_EMULATOR_HOST` in any `functions/.env*` file or deploy configuration.
 
-There is currently no production wallet-funding flow. New wallets start at
-zero balance, so users cannot practically make internal transfers until a
-legitimate funding integration is implemented.
+### Paystack wallet funding
+
+Wallet funding uses Paystack transaction initialization and server-side
+verification. The maximum funding amount is configured in
+`functions/src/limits.ts`. Set the Paystack secret key and webhook signing
+secret for the Firebase project:
+
+```powershell
+$projectId = Read-Host "Firebase project ID"
+firebase functions:secrets:set PAYSTACK_SECRET_KEY --project $projectId
+firebase functions:secrets:set PAYSTACK_WEBHOOK_SIGNING_SECRET --project $projectId
+```
+
+In the Paystack dashboard, open **Settings > API Keys & Webhooks** and set the
+webhook URL to
+`https://us-central1-<project-id>.cloudfunctions.net/paystackWebhook`.
+Configure the test-mode dashboard and live-mode dashboard separately; use the
+matching API key and webhook signing secret for each Firebase environment.
+Never use a live secret in a test deployment.
 
 `reconcileProcessingTransactions` is a Functions v2 scheduled function
 configured to run every five minutes. When deployed, Firebase provisions its
