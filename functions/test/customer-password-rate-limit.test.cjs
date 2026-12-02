@@ -7,6 +7,11 @@ const {
   passwordSignInLimits,
 } = require("../lib/customer-password-rate-limit.js");
 
+test("shared-IP threshold is tunable without weakening account-IP limits", () => {
+  assert.equal(passwordSignInLimits.ipAttempts, 5_000);
+  assert.equal(passwordSignInLimits.accountIpAttempts, 5);
+});
+
 test("password sign-in limits are scoped to a customer and source IP", () => {
   const first = passwordSignInLimitIds("customer-a", "203.0.113.1");
   assert.deepEqual(first, passwordSignInLimitIds("customer-a", "203.0.113.1"));

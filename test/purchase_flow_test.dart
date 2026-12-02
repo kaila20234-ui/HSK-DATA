@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hsk_data/main.dart';
+import 'package:hsk_data/data/vtpass_sandbox_phones.dart';
 
 class _PinRepository implements PinRepository {
   @override
@@ -89,6 +90,65 @@ class _PurchaseRepository implements PurchaseRepository {
 }
 
 void main() {
+  test(
+    'sandbox scenario phones require the flag and are disabled in release',
+    () {
+      for (final phone in [
+        '08011111111',
+        '201000000000',
+        '500000000000',
+        '400000000000',
+        '300000000000',
+      ]) {
+        expect(
+          isAllowedVtpassSandboxScenarioPhone(
+            phone,
+            allowSandboxTestPhones: false,
+            isReleaseBuild: false,
+          ),
+          isFalse,
+        );
+        expect(
+          isAllowedVtpassSandboxScenarioPhone(
+            phone,
+            allowSandboxTestPhones: true,
+            isReleaseBuild: false,
+          ),
+          isTrue,
+        );
+        expect(
+          isAllowedVtpassSandboxScenarioPhone(
+            phone,
+            allowSandboxTestPhones: true,
+            isReleaseBuild: true,
+          ),
+          isFalse,
+        );
+      }
+      expect(
+        isAllowedVtpassSandboxScenarioPhone(
+          '999000000000',
+          allowSandboxTestPhones: true,
+          isReleaseBuild: false,
+        ),
+        isFalse,
+      );
+      for (final phone in [
+        '08011111111',
+        '201000000000',
+        '500000000000',
+        '400000000000',
+        '300000000000',
+      ]) {
+        expect(
+          isValidPurchasePhone(phone),
+          isAllowedVtpassSandboxScenarioPhone(phone),
+        );
+      }
+      expect(isValidPurchasePhone('080 1234 5678'), isTrue);
+    },
+  );
+
   testWidgets('electricity purchase verifies the meter before PIN or payment', (
     tester,
   ) async {

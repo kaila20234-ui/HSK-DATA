@@ -150,7 +150,7 @@ class FirebasePurchaseRepository implements PurchaseRepository {
     : _functions = functions;
 
   final FirebaseFunctions? _functions;
-  FirebaseFunctions get _callables => _functions ?? FirebaseFunctions.instance;
+  FirebaseFunctions get _callables => _functions ?? regionalFunctions;
 
   @override
   Future<PurchaseResult> createPurchase({

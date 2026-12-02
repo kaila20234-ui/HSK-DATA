@@ -19,6 +19,9 @@ const adminFirebaseAppCheckSiteKey = String.fromEnvironment(
 );
 const _emulatorProjectId = 'demo-hsk-data';
 const _emulatorStorageBucket = 'demo-hsk-data.firebasestorage.app';
+const _emulatorAndroidAppId = '1:1234567890:android:0123456789abcdef';
+const _emulatorWebAppId = '1:1234567890:web:0123456789abcdef';
+const _emulatorMessagingSenderId = '1234567890';
 
 bool canUseDevSignIn({
   required bool isDebugBuild,
@@ -35,6 +38,16 @@ void validateBuildFlags({
   }
   if (!isDebugBuild && skipAuthForDev) {
     throw StateError('Authentication can only be skipped in debug builds.');
+  }
+}
+
+void validateFirebaseOptionsMode({
+  required bool isDebugBuild,
+  required bool useEmulators,
+  required bool containsEmulatorOptions,
+}) {
+  if (containsEmulatorOptions && !(isDebugBuild && useEmulators)) {
+    throw StateError('Emulator Firebase options require debug emulator mode.');
   }
 }
 
@@ -65,6 +78,28 @@ class DefaultFirebaseOptions {
       value.length >= 6 &&
       value.length <= 30 &&
       RegExp(r'^[a-z][a-z0-9-]*[a-z0-9]$').hasMatch(value);
+
+  static bool containsEmulatorOptions({
+    required String apiKey,
+    required String appId,
+    required String messagingSenderId,
+    required String projectId,
+    required String storageBucket,
+  }) =>
+      apiKey == emulatorApiKey ||
+      appId == _emulatorAndroidAppId ||
+      appId == _emulatorWebAppId ||
+      messagingSenderId == _emulatorMessagingSenderId ||
+      projectId.startsWith('demo-') ||
+      storageBucket == _emulatorStorageBucket;
+
+  static bool get _containsEmulatorOptions => containsEmulatorOptions(
+    apiKey: apiKey,
+    appId: appId,
+    messagingSenderId: messagingSenderId,
+    projectId: projectId,
+    storageBucket: storageBucket,
+  );
 
   static void validateProjectId() {
     if (projectId.isEmpty) return;
@@ -104,6 +139,11 @@ class DefaultFirebaseOptions {
         storageBucket: storageBucket,
       );
     }
+    validateFirebaseOptionsMode(
+      isDebugBuild: kDebugMode,
+      useEmulators: useFirebaseEmulators,
+      containsEmulatorOptions: _containsEmulatorOptions,
+    );
     if (!isAdminWebConfigured) {
       throw StateError(
         'Configure Firebase web app values before launching the admin portal.',
@@ -126,11 +166,16 @@ class DefaultFirebaseOptions {
     if (useFirebaseEmulators && !kDebugMode) {
       throw StateError('Firebase emulators can only be used in debug builds.');
     }
+    validateFirebaseOptionsMode(
+      isDebugBuild: kDebugMode,
+      useEmulators: useFirebaseEmulators,
+      containsEmulatorOptions: _containsEmulatorOptions,
+    );
     if (kDebugMode && useFirebaseEmulators && !isConfigured) {
       return FirebaseOptions(
         apiKey: emulatorApiKey,
-        appId: '1:1234567890:android:0123456789abcdef',
-        messagingSenderId: '1234567890',
+        appId: _emulatorAndroidAppId,
+        messagingSenderId: _emulatorMessagingSenderId,
         projectId: projectId,
         storageBucket: storageBucket,
       );

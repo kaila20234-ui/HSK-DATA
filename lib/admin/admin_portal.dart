@@ -8,8 +8,13 @@ const _ink = Color(0xFF172321);
 const _muted = Color(0xFF64736F);
 const _canvas = Color(0xFFF4F7F5);
 
+const _adminFunctionsRegion = String.fromEnvironment(
+  'FUNCTIONS_REGION',
+  defaultValue: 'us-central1',
+);
+
 FirebaseFunctions get _adminFunctions =>
-    FirebaseFunctions.instanceFor(region: 'us-central1');
+    FirebaseFunctions.instanceFor(region: _adminFunctionsRegion);
 
 class AdminPortalApp extends StatelessWidget {
   const AdminPortalApp({super.key});

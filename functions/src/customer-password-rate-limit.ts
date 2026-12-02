@@ -8,7 +8,7 @@ export interface PasswordSignInLimit {
 
 export const passwordSignInLimits = {
   accountIpAttempts: 5,
-  ipAttempts: 120,
+  ipAttempts: 5_000,
   windowMs: 15 * 60 * 1000,
   documentTtlMs: 24 * 60 * 60 * 1000,
 } as const;

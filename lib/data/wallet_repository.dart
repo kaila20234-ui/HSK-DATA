@@ -171,7 +171,7 @@ class FirebaseWalletRepository implements WalletRepository {
 
   final FirebaseFunctions? _functions;
 
-  FirebaseFunctions get _callables => _functions ?? FirebaseFunctions.instance;
+  FirebaseFunctions get _callables => _functions ?? regionalFunctions;
 
   @override
   Future<WalletSummary> getWalletSummary() async {
@@ -196,7 +196,7 @@ class FirebaseTransactionRepository implements TransactionRepository {
 
   final FirebaseFunctions? _functions;
 
-  FirebaseFunctions get _callables => _functions ?? FirebaseFunctions.instance;
+  FirebaseFunctions get _callables => _functions ?? regionalFunctions;
 
   @override
   Future<TransactionPage> listTransactions({

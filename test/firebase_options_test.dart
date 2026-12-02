@@ -58,6 +58,53 @@ void main() {
     );
   });
 
+  test('release Firebase options reject emulator placeholders', () {
+    expect(
+      DefaultFirebaseOptions.containsEmulatorOptions(
+        apiKey: DefaultFirebaseOptions.emulatorApiKey,
+        appId: '1:1234567890:android:0123456789abcdef',
+        messagingSenderId: '1234567890',
+        projectId: 'demo-hsk-data',
+        storageBucket: 'demo-hsk-data.firebasestorage.app',
+      ),
+      isTrue,
+    );
+    expect(
+      DefaultFirebaseOptions.containsEmulatorOptions(
+        apiKey: 'AIzaSyRealFirebaseAppKey',
+        appId: '1:123456789:android:abcdef012345',
+        messagingSenderId: '123456789',
+        projectId: 'hsk-staging',
+        storageBucket: 'hsk-staging.firebasestorage.app',
+      ),
+      isFalse,
+    );
+    expect(
+      () => validateFirebaseOptionsMode(
+        isDebugBuild: false,
+        useEmulators: false,
+        containsEmulatorOptions: true,
+      ),
+      throwsStateError,
+    );
+    expect(
+      () => validateFirebaseOptionsMode(
+        isDebugBuild: true,
+        useEmulators: false,
+        containsEmulatorOptions: true,
+      ),
+      throwsStateError,
+    );
+    expect(
+      () => validateFirebaseOptionsMode(
+        isDebugBuild: true,
+        useEmulators: true,
+        containsEmulatorOptions: true,
+      ),
+      returnsNormally,
+    );
+  });
+
   test('Dev sign-in is available only in debug emulator builds', () {
     expect(canUseDevSignIn(isDebugBuild: true, useEmulators: true), isTrue);
     expect(canUseDevSignIn(isDebugBuild: true, useEmulators: false), isFalse);

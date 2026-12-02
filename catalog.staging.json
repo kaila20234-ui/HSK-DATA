@@ -1,0 +1,23 @@
+{
+  "_warning": "STAGING TEMPLATE: replace the indicated VTpass sandbox variation codes with documented values before seeding.",
+  "items": [
+    {
+      "service": "airtime",
+      "network": "mtn",
+      "planCode": "REPLACE_ME_VTPASS_SANDBOX_AIRTIME_PLAN",
+      "name": "MTN airtime staging template",
+      "validity": "Instant",
+      "priceKobo": 10000,
+      "active": false
+    },
+    {
+      "service": "data",
+      "network": "mtn",
+      "planCode": "REPLACE_ME_VTPASS_SANDBOX_DATA_VARIATION",
+      "name": "MTN data staging template",
+      "validity": "Replace with sandbox variation validity",
+      "priceKobo": 10000,
+      "active": false
+    }
+  ]
+}

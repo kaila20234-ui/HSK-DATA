@@ -12,6 +12,7 @@ export type {
 } from "./provider-adapter.js";
 
 export interface ProviderAdapterConfig {
+  provider?: string;
   vtpass?: VtpassProviderConfig;
 }
 
@@ -30,7 +31,7 @@ export function assertMockProviderIsEmulatorOnly(
 export function getProviderAdapter(
   config: ProviderAdapterConfig = {},
 ): ProviderAdapter {
-  const provider = process.env.WALLET_PROVIDER ?? "mock";
+  const provider = config.provider ?? process.env.WALLET_PROVIDER ?? "mock";
   assertMockProviderIsEmulatorOnly(provider);
   if (provider === "mock") return new MockProvider();
   if (provider === "vtpass") {

@@ -1,0 +1,23 @@
+{
+  "_warning": "PRODUCTION TEMPLATE ONLY: use VTpass live variation codes and approved prices; never seed this file directly.",
+  "items": [
+    {
+      "service": "airtime",
+      "network": "mtn",
+      "planCode": "REPLACE_ME_VTPASS_LIVE_AIRTIME_PLAN",
+      "name": "REPLACE_ME_MTN_AIRTIME_NAME",
+      "validity": "Instant",
+      "priceKobo": "REPLACE_ME_APPROVED_PRICE_KOBO",
+      "active": false
+    },
+    {
+      "service": "data",
+      "network": "mtn",
+      "planCode": "REPLACE_ME_VTPASS_LIVE_DATA_VARIATION",
+      "name": "REPLACE_ME_MTN_DATA_NAME",
+      "validity": "REPLACE_ME_VARIATION_VALIDITY",
+      "priceKobo": "REPLACE_ME_APPROVED_PRICE_KOBO",
+      "active": false
+    }
+  ]
+}

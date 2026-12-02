@@ -5,6 +5,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const {
   assertProductionEnvironment,
+  activeAirtimeNetworks,
   catalogDocumentId,
   readCatalogFile,
   readArguments,
@@ -78,6 +79,15 @@ test("catalog validation rejects unknown services, invalid prices, and duplicate
     () => validateCatalogItems([validItem, { ...validItem }]),
     /duplicates a service, network, and planCode identity/,
   );
+});
+
+test("active airtime networks are normalized and deduplicated for catalog metadata", () => {
+  assert.deepEqual(activeAirtimeNetworks([
+    { service: "airtime", network: "MTN", active: true },
+    { service: "airtime", network: "mtn", active: true },
+    { service: "airtime", network: "airtel", active: false },
+    { service: "data", network: "glo", active: true },
+  ]), ["mtn"]);
 });
 
 test("production example file parses to inactive placeholder catalog items", () => {

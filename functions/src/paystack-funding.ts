@@ -12,6 +12,13 @@ import {
 import { HttpsError } from "firebase-functions/v2/https";
 import { idempotencyDocumentId } from "./transaction-idempotency.js";
 import { isNonNegativeKobo } from "./wallet-model.js";
+import { processBounded } from "./bounded-reconciliation.js";
+import {
+  incrementWalletTotals,
+  readWalletTotals,
+} from "./wallet-totals.js";
+import { runWithContentionRetry } from "./firestore-contention-retry.js";
+import { retryWithBackoff } from "./provider-retry.js";
 
 const PAYSTACK_API_URL = "https://api.paystack.co";
 export const PAYSTACK_CUSTOMER_EMAIL_DOMAIN = "example.com";
@@ -62,6 +69,7 @@ export class HttpPaystackClient implements PaystackClient {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(request),
+      signal: AbortSignal.timeout(20_000),
     });
     const payload = await readPaystackResponse(response);
     const data = payload.data;
@@ -82,25 +90,34 @@ export class HttpPaystackClient implements PaystackClient {
     secretKey: string,
     reference: string,
   ): Promise<PaystackVerification> {
-    const response = await fetch(
-      `${PAYSTACK_API_URL}/transaction/verify/${encodeURIComponent(reference)}`,
-      { headers: { Authorization: `Bearer ${secretKey}` } },
+    return retryWithBackoff(
+      async () => {
+        const response = await fetch(
+          `${PAYSTACK_API_URL}/transaction/verify/${encodeURIComponent(reference)}`,
+          {
+            headers: { Authorization: `Bearer ${secretKey}` },
+            signal: AbortSignal.timeout(20_000),
+          },
+        );
+        const payload = await readPaystackResponse(response);
+        const data = payload.data;
+        if (
+          !isRecord(data) ||
+          typeof data.status !== "string" ||
+          typeof data.amount !== "number" ||
+          typeof data.currency !== "string"
+        ) {
+          throw new Error("Paystack returned an invalid verification response.");
+        }
+        return {
+          status: data.status,
+          amount: data.amount,
+          currency: data.currency,
+        };
+      },
+      () => true,
+      2,
     );
-    const payload = await readPaystackResponse(response);
-    const data = payload.data;
-    if (
-      !isRecord(data) ||
-      typeof data.status !== "string" ||
-      typeof data.amount !== "number" ||
-      typeof data.currency !== "string"
-    ) {
-      throw new Error("Paystack returned an invalid verification response.");
-    }
-    return {
-      status: data.status,
-      amount: data.amount,
-      currency: data.currency,
-    };
   }
 }
 
@@ -202,6 +219,7 @@ export interface PaystackFundingServiceOptions {
   getSigningSecret: () => string;
   minAmountKobo: number;
   maxAmountKobo: number;
+  customerEmailDomain?: string;
   now?: () => number;
   newReference?: () => string;
 }
@@ -313,7 +331,9 @@ export function createPaystackFundingService(
           amount: intent.data.amountKobo,
           currency: "NGN",
           reference: intent.reference,
-          email: `${emailLocalPart}@${PAYSTACK_CUSTOMER_EMAIL_DOMAIN}`,
+          email: `${emailLocalPart}@${
+            options.customerEmailDomain ?? PAYSTACK_CUSTOMER_EMAIL_DOMAIN
+          }`,
         },
       );
     } catch {
@@ -367,7 +387,7 @@ export function createPaystackFundingService(
     const ledgerRef = options.db.collection("ledgerEntries").doc();
     const auditRef = options.db.collection("auditEvents").doc();
 
-    return options.db.runTransaction(async (transaction) => {
+    return runWithContentionRetry(options.db, async (transaction) => {
       const currentIntent = await transaction.get(intentRef);
       if (
         !currentIntent.exists ||
@@ -418,6 +438,12 @@ export function createPaystackFundingService(
       }
       const walletRef = options.db.collection("wallets").doc(uid);
       const walletSnapshot = await transaction.get(walletRef);
+      const walletTotals = await readWalletTotals(
+        options.db,
+        transaction,
+        uid,
+        walletSnapshot,
+      );
       const currentBalance = walletSnapshot.exists
         ? walletSnapshot.get("balanceKobo")
         : 0;
@@ -436,10 +462,16 @@ export function createPaystackFundingService(
       if (!Number.isSafeInteger(balanceAfterKobo)) {
         throw new HttpsError("failed-precondition", "Wallet balance is invalid.");
       }
+      const totalsAfterCredit = incrementWalletTotals(
+        walletTotals,
+        "credit",
+        amountKobo,
+      );
       transaction.set(
         walletRef,
         {
           balanceKobo: balanceAfterKobo,
+          ...totalsAfterCredit,
           currency: "NGN",
           updatedAt: FieldValue.serverTimestamp(),
         },
@@ -515,25 +547,42 @@ export function createPaystackFundingService(
   }
 
   async function reconcile(): Promise<void> {
+    const startedAt = Date.now();
     const cutoff = Timestamp.fromMillis(now() - 5 * 60 * 1000);
     const pending = await options.db
       .collection("fundingIntents")
       .where("status", "==", "pending")
       .where("createdAt", "<=", cutoff)
       .orderBy("createdAt", "asc")
-      .limit(100)
+      .limit(500)
       .get();
-    for (const snapshot of pending.docs) {
-      try {
-        await creditFundingIntent(snapshot.id);
-        await expireIfStillPending(snapshot.id);
-      } catch (error) {
+    const counts = await processBounded(
+      pending.docs,
+      {
+        concurrency: 10,
+        timeBudgetMs: Math.max(0, 240_000 - (Date.now() - startedAt)),
+      },
+      async (snapshot) => {
+        try {
+          await creditFundingIntent(snapshot.id);
+          await expireIfStillPending(snapshot.id);
+          return true;
+        } catch (error) {
+          console.error("Could not reconcile wallet funding intent.", {
+            reference: snapshot.id,
+            errorName: error instanceof Error ? error.name : "unknown",
+          });
+          return false;
+        }
+      },
+      (snapshot, error) => {
         console.error("Could not reconcile wallet funding intent.", {
           reference: snapshot.id,
           errorName: error instanceof Error ? error.name : "unknown",
         });
-      }
-    }
+      },
+    );
+    console.info("Wallet funding reconciliation completed.", counts);
   }
 
   async function handleWebhook(

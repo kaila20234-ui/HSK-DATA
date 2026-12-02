@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'l10n/generated/app_localizations.dart';
 import 'firebase_options.dart';
+import 'data/vtpass_sandbox_phones.dart';
 
 part 'motion/shine_effect.dart';
 part 'motion/glow_effect.dart';
@@ -70,6 +71,13 @@ const skipAuthForDev = bool.fromEnvironment(
   'SKIP_AUTH_FOR_DEV',
   defaultValue: false,
 );
+const functionsRegion = String.fromEnvironment(
+  'FUNCTIONS_REGION',
+  defaultValue: 'us-central1',
+);
+
+FirebaseFunctions get regionalFunctions =>
+    FirebaseFunctions.instanceFor(region: functionsRegion);
 
 AppLocalizations _appL10n(BuildContext context) =>
     AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('en'));
@@ -95,10 +103,7 @@ Future<void> main() async {
           firebaseEmulatorHost,
           8080,
         );
-        FirebaseFunctions.instance.useFunctionsEmulator(
-          firebaseEmulatorHost,
-          5001,
-        );
+        regionalFunctions.useFunctionsEmulator(firebaseEmulatorHost, 5001);
         FirebaseStorage.instance.useStorageEmulator(firebaseEmulatorHost, 9199);
       } else {
         await FirebaseAppCheck.instance.activate(

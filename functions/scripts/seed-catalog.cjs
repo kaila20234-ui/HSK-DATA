@@ -97,6 +97,18 @@ async function main() {
       updatedAt: now,
     });
   }
+  batch.set(
+    db.collection("catalogMeta").doc("airtimeNetworks"),
+    {
+      activeNetworks: [...new Set(
+        catalog
+          .filter((item) => item.service === "airtime" && item.active)
+          .map((item) => item.network.toLowerCase()),
+      )].sort(),
+      updatedAt: now,
+    },
+    { merge: true },
+  );
 
   await batch.commit();
   console.log(`Seeded ${catalog.length} emulator catalog items for ${projectId}.`);

@@ -37,6 +37,10 @@ migrate_working_dir/
 .firebase/
 .firebaserc
 firebase_options.local.json
+firebase_options.staging.json
+firebase_options.production.json
+firebase_options.staging.generated.dart
+firebase_options.production.generated.dart
 firebase-debug.log
 firestore-debug.log
 **/google-services.json
@@ -44,11 +48,14 @@ firestore-debug.log
 service-account*.json
 .env*
 .secret.local
+!functions/.env.staging.example
+!functions/.env.production.example
 
 # Cloud Functions
 functions/node_modules/
 functions/lib/
 functions/scripts/catalog.production.json
+catalog.production.json
 
 # Symbolication related
 app.*.symbols

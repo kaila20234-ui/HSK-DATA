@@ -1,4 +1,5 @@
 import { HttpsError } from "firebase-functions/v2/https";
+import { retryWithBackoff } from "../provider-retry.js";
 import type {
   ProviderAdapter,
   ProviderRequest,
@@ -72,7 +73,10 @@ export class FetchVtpassHttpClient implements VtpassHttpClient {
       signal?: AbortSignal;
     },
   ): Promise<VtpassHttpResponse> {
-    const response = await fetch(url, options);
+    const response = await fetch(url, {
+      ...options,
+      signal: options.signal ?? AbortSignal.timeout(20_000),
+    });
     let body: unknown = null;
     try {
       body = await response.json();
@@ -253,13 +257,51 @@ export class VtpassProvider implements ProviderAdapter {
   async checkStatus(request: ProviderRequest): Promise<ProviderResult> {
     if (!request.providerRequestId) return pendingResult();
     try {
-      const response = await this.post("requery", {
-        request_id: request.providerRequestId,
-      });
-      return providerResult(response, request.service, request);
+      return await retryWithBackoff(
+        async () => {
+          const response = await this.post("requery", {
+            request_id: request.providerRequestId!,
+          });
+          if (response.status >= 500) {
+            throw new Error("VTpass requery returned a server error.");
+          }
+          return providerResult(response, request.service, request);
+        },
+        () => true,
+        2,
+      );
     } catch {
       return pendingResult();
     }
+  }
+
+  async getBalanceKobo(): Promise<number> {
+    const url = this.url("balance");
+    const response = await this.httpClient.request(url, {
+      method: "GET",
+      headers: {
+        "api-key": this.config.apiKey,
+        "public-key": this.config.publicKey,
+      },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (
+      response.status < 200 ||
+      response.status >= 300 ||
+      !isRecord(response.body) ||
+      response.body.code !== 1 ||
+      !isRecord(response.body.contents) ||
+      typeof response.body.contents.balance !== "number" ||
+      !Number.isFinite(response.body.contents.balance) ||
+      response.body.contents.balance < 0
+    ) {
+      throw new Error("VTpass balance response was invalid.");
+    }
+    const balanceKobo = Math.round(response.body.contents.balance * 100);
+    if (!Number.isSafeInteger(balanceKobo)) {
+      throw new Error("VTpass balance response exceeded safe currency bounds.");
+    }
+    return balanceKobo;
   }
 
   async verifyMeter(
@@ -299,7 +341,7 @@ export class VtpassProvider implements ProviderAdapter {
         "api-key": this.config.apiKey,
         "public-key": this.config.publicKey,
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(20_000),
     });
     if (response.status >= 500 || !isRecord(response.body)) {
       throw new HttpsError(
@@ -387,7 +429,7 @@ export class VtpassProvider implements ProviderAdapter {
         "secret-key": this.config.secretKey,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(20_000),
     });
   }
 
@@ -405,11 +447,14 @@ function verifiedCustomerName(response: VtpassHttpResponse): string | null {
     if (["011", "012", "030"].includes(code ?? "")) return null;
     throw new Error("VTpass verification response was not recognized.");
   }
-  const content = response.body.content;
-  if (!isRecord(content) || content.WrongBillersCode === true) return null;
-  return text(content.Customer_Name) ??
+  const content = isRecord(response.body.content)
+    ? response.body.content
+    : null;
+  if (content?.WrongBillersCode === true) return null;
+  return text(content?.Customer_Name) ??
     text(response.body.CustomerName) ??
-    text(response.body.Name);
+    text(response.body.Name) ??
+    "Verified customer";
 }
 
 export function validateBaseUrl(value: string): string {

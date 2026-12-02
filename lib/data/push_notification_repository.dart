@@ -5,7 +5,7 @@ class PushNotificationRepository {
     FirebaseMessaging? messaging,
     FirebaseFunctions? functions,
   }) : _messaging = messaging ?? FirebaseMessaging.instance,
-       _functions = functions ?? FirebaseFunctions.instance;
+       _functions = functions ?? regionalFunctions;
 
   final FirebaseMessaging _messaging;
   final FirebaseFunctions _functions;
@@ -38,9 +38,7 @@ class PushNotificationRepository {
     // ignore: deprecated_member_use
     final token = await _messaging.getToken();
     if (token == null || token.isEmpty) return;
-    await _functions.httpsCallable('unregisterFcmToken').call({
-      'token': token,
-    });
+    await _functions.httpsCallable('unregisterFcmToken').call({'token': token});
   }
 
   Future<void> writePreference(String key, bool enabled) async {

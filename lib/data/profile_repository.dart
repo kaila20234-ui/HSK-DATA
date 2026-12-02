@@ -66,7 +66,7 @@ abstract interface class ProfileRepository {
 
 class FirebaseProfileRepository implements ProfileRepository {
   FirebaseProfileRepository({FirebaseFunctions? functions})
-    : _functions = functions ?? FirebaseFunctions.instance;
+    : _functions = functions ?? regionalFunctions;
 
   final FirebaseFunctions _functions;
 

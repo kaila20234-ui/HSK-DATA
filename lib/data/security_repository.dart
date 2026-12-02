@@ -30,7 +30,7 @@ class SecurePinRepository implements PinRepository {
         throw StateError("Can't verify right now, try again");
       }
       try {
-        final result = await FirebaseFunctions.instance
+        final result = await regionalFunctions
             .httpsCallable('hasTransactionPinStored')
             .call();
         return result.data is Map && (result.data as Map)['hasPin'] == true;
@@ -58,7 +58,7 @@ class SecurePinRepository implements PinRepository {
         throw StateError("Can't verify right now, try again");
       }
       try {
-        final result = await FirebaseFunctions.instance
+        final result = await regionalFunctions
             .httpsCallable('verifyTransactionPin')
             .call({'pin': pin});
         if (result.data is Map && (result.data as Map)['valid'] is bool) {
@@ -92,9 +92,9 @@ class SecurePinRepository implements PinRepository {
         throw StateError("Can't save PIN right now, try again");
       }
       try {
-        await FirebaseFunctions.instance
-            .httpsCallable('storeTransactionPin')
-            .call({'pin': pin});
+        await regionalFunctions.httpsCallable('storeTransactionPin').call({
+          'pin': pin,
+        });
         await _storage.write(key: _storageKey, value: 'server:v1');
         return;
       } on FirebaseFunctionsException {
@@ -133,9 +133,10 @@ class SecurePinRepository implements PinRepository {
         throw StateError("Can't change PIN right now, try again");
       }
       try {
-        await FirebaseFunctions.instance
-            .httpsCallable('changeTransactionPin')
-            .call({'currentPin': currentPin, 'newPin': newPin});
+        await regionalFunctions.httpsCallable('changeTransactionPin').call({
+          'currentPin': currentPin,
+          'newPin': newPin,
+        });
         await _storage.write(key: _storageKey, value: 'server:v1');
         return;
       } on FirebaseFunctionsException catch (error) {

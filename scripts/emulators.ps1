@@ -5,8 +5,33 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$functionsEnvLocal = Join-Path $projectRoot "functions\.env.local"
 $emulatorPorts = @(9099, 5001, 8080, 9199, 4000, 4400, 4500)
 $stoppedProcessIds = @{}
+
+if (Test-Path -LiteralPath $functionsEnvLocal) {
+    $appEnvLines = @(
+        Select-String -Path $functionsEnvLocal -Pattern '^\s*APP_ENV\s*='
+    )
+    if ($appEnvLines.Count -eq 0) {
+        Add-Content -LiteralPath $functionsEnvLocal -Value "APP_ENV=staging"
+    } elseif (@($appEnvLines | Where-Object { $_.Line -notmatch '^\s*APP_ENV\s*=\s*staging\s*$' }).Count -gt 0) {
+        throw "The emulator requires APP_ENV=staging in functions/.env.local."
+    }
+    $regionLines = @(
+        Select-String -Path $functionsEnvLocal -Pattern '^\s*FUNCTIONS_REGION\s*='
+    )
+    if ($regionLines.Count -eq 0) {
+        Add-Content -LiteralPath $functionsEnvLocal -Value "FUNCTIONS_REGION=us-central1"
+    } elseif (@($regionLines | Where-Object { $_.Line -notmatch '^\s*FUNCTIONS_REGION\s*=\s*us-central1\s*$' }).Count -gt 0) {
+        throw "The local emulator uses FUNCTIONS_REGION=us-central1."
+    }
+} else {
+    Set-Content -LiteralPath $functionsEnvLocal -Value @(
+        "APP_ENV=staging"
+        "FUNCTIONS_REGION=us-central1"
+    ) -Encoding ASCII
+}
 
 if (-not (Test-Path -LiteralPath (Join-Path $JavaHome "bin\java.exe"))) {
     throw "Java was not found under '$JavaHome'. Install Android Studio or pass -JavaHome."
@@ -14,6 +39,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $JavaHome "bin\java.exe"))) {
 
 $env:JAVA_HOME = $JavaHome
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+$env:APP_ENV = "staging"
+if (-not $env:PAYSTACK_SECRET_KEY) {
+    $env:PAYSTACK_SECRET_KEY = "sk_test_emulator_placeholder"
+}
 
 foreach ($port in $emulatorPorts) {
     $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)

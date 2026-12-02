@@ -20,7 +20,7 @@ class FirebaseSupportRepository implements SupportRepository {
     if (Firebase.apps.isEmpty || FirebaseAuth.instance.currentUser == null) {
       throw StateError('Sign in before sending a support report.');
     }
-    await FirebaseFunctions.instance.httpsCallable('submitSupportReport').call({
+    await regionalFunctions.httpsCallable('submitSupportReport').call({
       'category': category,
       'description': description,
       'appVersion': appVersion,

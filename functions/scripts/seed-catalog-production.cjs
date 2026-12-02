@@ -170,6 +170,14 @@ function validateCatalogItems(items) {
   });
 }
 
+function activeAirtimeNetworks(items) {
+  return [...new Set(
+    items
+      .filter((item) => item.service === "airtime" && item.active)
+      .map((item) => item.network.toLowerCase()),
+  )].sort();
+}
+
 function readCatalogFile(filePath) {
   const parsed = JSON.parse(readFileSync(filePath, "utf8"));
   const items = Array.isArray(parsed) ? parsed : parsed?.items;
@@ -272,6 +280,9 @@ async function readSnapshots(db, references) {
 
 async function applyChanges(db, changes) {
   const toWrite = changes.filter((change) => change.action !== "UNCHANGED");
+  const activeNetworks = activeAirtimeNetworks(
+    changes.map((change) => change.item),
+  );
   for (let index = 0; index < toWrite.length; index += 400) {
     const batch = db.batch();
     for (const change of toWrite.slice(index, index + 400)) {
@@ -288,7 +299,23 @@ async function applyChanges(db, changes) {
       }
       batch.set(change.reference, data, { merge: true });
     }
+    if (index + 400 >= toWrite.length) {
+      batch.set(
+        db.collection("catalogMeta").doc("airtimeNetworks"),
+        {
+          activeNetworks,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
     await batch.commit();
+  }
+  if (toWrite.length === 0) {
+    await db.collection("catalogMeta").doc("airtimeNetworks").set({
+      activeNetworks,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
   }
   return toWrite.length;
 }
@@ -325,5 +352,6 @@ module.exports = {
   catalogDocumentId,
   readCatalogFile,
   readArguments,
+  activeAirtimeNetworks,
   validateCatalogItems,
 };

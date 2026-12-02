@@ -1080,6 +1080,10 @@ class _ServiceSheetState extends State<_ServiceSheet> {
     if (value == null || value.trim().isEmpty) {
       return 'Please enter ${widget.service.targetLabel.toLowerCase()}.';
     }
+    if (widget.service.targetLabel == 'Phone number' &&
+        !isValidPurchasePhone(value)) {
+      return 'Enter a valid Nigerian phone number.';
+    }
     if (value.trim().length < 5) {
       return 'Please check the details and try again.';
     }

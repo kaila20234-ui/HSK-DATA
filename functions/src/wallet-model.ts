@@ -16,6 +16,8 @@ export type WalletTransactionStatus =
 
 export interface WalletRecord {
   balanceKobo: number;
+  totalInKobo?: number;
+  totalOutKobo?: number;
   currency: "NGN";
   updatedAt: unknown;
 }

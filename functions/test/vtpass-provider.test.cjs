@@ -179,8 +179,14 @@ test("only code 000 with delivered status is successful and stores electricity t
   assert.equal(result.providerUnits, "13.3");
 });
 
-test("initiated, pending, processing, and unknown delivery states stay pending", async () => {
-  for (const status of ["initiated", "pending", "processing", "failed"]) {
+test("initiated, pending, and undocumented status values stay pending", async () => {
+  for (const status of [
+    "initiated",
+    "pending",
+    "processing",
+    "failed",
+    "reversed",
+  ]) {
     const { provider } = providerWith([providerResponse("000", status)]);
     assert.equal(
       (await provider.purchaseAirtime(request())).status,
@@ -281,6 +287,43 @@ test("merchant verification posts only biller identity fields and returns name i
   assert.equal(requests[0].options.headers["secret-key"], config.secretKey);
 });
 
+test("valid biller verification without a name returns a placeholder", async () => {
+  const { provider } = providerWith([
+    { status: 200, body: { code: "000", content: {} } },
+    {
+      status: 200,
+      body: { code: "020", content: { WrongBillersCode: false } },
+    },
+    {
+      status: 200,
+      body: { code: "020", content: { WrongBillersCode: true } },
+    },
+  ]);
+  assert.equal(
+    await provider.verifyMeter({
+      network: "ikeja",
+      billersCode: "1111111111111",
+      meterType: "Prepaid",
+    }),
+    "Verified customer",
+  );
+  assert.equal(
+    await provider.verifySmartcard({
+      network: "gotv",
+      billersCode: "1212121212",
+    }),
+    "Verified customer",
+  );
+  assert.equal(
+    await provider.verifyMeter({
+      network: "ikeja",
+      billersCode: "1111111111111",
+      meterType: "Prepaid",
+    }),
+    null,
+  );
+});
+
 test("service variations use the GET API key and public key authentication", async () => {
   const { provider, requests } = providerWith([
     {
@@ -316,4 +359,41 @@ test("service variations use the GET API key and public key authentication", asy
   assert.equal(requests[0].options.headers["api-key"], config.apiKey);
   assert.equal(requests[0].options.headers["public-key"], config.publicKey);
   assert.equal(requests[0].options.headers["secret-key"], undefined);
+});
+
+test("balance endpoint uses documented GET credentials and returns kobo", async () => {
+  const { provider, requests } = providerWith([
+    {
+      status: 200,
+      body: { code: 1, contents: { balance: 1234.56 } },
+    },
+  ]);
+  assert.equal(await provider.getBalanceKobo(), 123456);
+  assert.equal(requests[0].url, "https://sandbox.vtpass.com/api/balance");
+  assert.equal(requests[0].options.method, "GET");
+  assert.equal(requests[0].options.headers["api-key"], config.apiKey);
+  assert.equal(requests[0].options.headers["public-key"], config.publicKey);
+  assert.equal(requests[0].options.headers["secret-key"], undefined);
+});
+
+test("balance endpoint rejects malformed and unsafe balances", async () => {
+  for (const body of [
+    { code: 0, contents: { balance: 500 } },
+    { code: 1, contents: { balance: -1 } },
+    { code: 1, contents: { balance: Number.MAX_SAFE_INTEGER } },
+  ]) {
+    const { provider } = providerWith([{ status: 200, body }]);
+    await assert.rejects(provider.getBalanceKobo(), /balance response/);
+  }
+});
+
+test("status requery retries transient failures at most twice", async () => {
+  const { provider, requests } = providerWith([
+    new Error("temporary network failure"),
+    new Error("temporary network failure"),
+    providerResponse("000"),
+  ]);
+  const result = await provider.checkStatus(request());
+  assert.equal(result.status, "success");
+  assert.equal(requests.length, 3);
 });

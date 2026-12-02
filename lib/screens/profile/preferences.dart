@@ -53,8 +53,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
     } on PlatformException catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError =
-            error.message ?? _appL10n(context).couldNotLoadPreferences;
+        _loadError = error.message ?? _appL10n(context).couldNotLoadPreferences;
         _loading = false;
       });
     } on MissingPluginException catch (error) {
@@ -260,9 +259,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
     }
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable(
-        'deleteAccount',
-      );
+      final callable = regionalFunctions.httpsCallable('deleteAccount');
       final result = await callable.call();
       final deleted =
           result.data is Map && (result.data as Map)['deleted'] == true;
@@ -382,22 +379,10 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
               prefixIcon: const Icon(Icons.language_rounded),
             ),
             items: [
-              DropdownMenuItem(
-                value: 'en',
-                    child: Text(l10n.englishLanguage),
-              ),
-              DropdownMenuItem(
-                value: 'ha',
-                child: Text(l10n.hausaLanguage),
-              ),
-              DropdownMenuItem(
-                value: 'yo',
-                child: Text(l10n.yorubaLanguage),
-              ),
-              DropdownMenuItem(
-                value: 'ig',
-                child: Text(l10n.igboLanguage),
-              ),
+              DropdownMenuItem(value: 'en', child: Text(l10n.englishLanguage)),
+              DropdownMenuItem(value: 'ha', child: Text(l10n.hausaLanguage)),
+              DropdownMenuItem(value: 'yo', child: Text(l10n.yorubaLanguage)),
+              DropdownMenuItem(value: 'ig', child: Text(l10n.igboLanguage)),
             ],
             onChanged: _setLanguage,
           ),

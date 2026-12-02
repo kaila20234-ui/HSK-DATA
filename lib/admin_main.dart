@@ -8,6 +8,11 @@ import 'package:flutter/material.dart';
 import 'admin/admin_portal.dart';
 import 'firebase_options.dart';
 
+const _functionsRegion = String.fromEnvironment(
+  'FUNCTIONS_REGION',
+  defaultValue: 'us-central1',
+);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb) {
@@ -20,7 +25,9 @@ Future<void> main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.adminWeb);
   if (kDebugMode && useFirebaseEmulators) {
     await FirebaseAuth.instance.useAuthEmulator(firebaseEmulatorHost, 9099);
-    FirebaseFunctions.instance.useFunctionsEmulator(firebaseEmulatorHost, 5001);
+    FirebaseFunctions.instanceFor(
+      region: _functionsRegion,
+    ).useFunctionsEmulator(firebaseEmulatorHost, 5001);
   } else {
     if (adminFirebaseAppCheckSiteKey.isEmpty) {
       throw StateError(

@@ -3,6 +3,7 @@ const { createHmac, randomUUID } = require("node:crypto");
 const { test } = require("node:test");
 const {
   createPaystackFundingService,
+  HttpPaystackClient,
   verifyPaystackWebhookSignature,
 } = require("../lib/paystack-funding.js");
 
@@ -193,6 +194,54 @@ test("wallet funding rejects amounts outside its safe integer bounds", async () 
   }
 });
 
+test("Paystack verification retries twice with a 20-second request timeout", async () => {
+  const originalFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async (_url, options) => {
+    calls += 1;
+    assert.ok(options.signal instanceof AbortSignal);
+    if (calls < 3) throw new Error("temporary network failure");
+    return new Response(JSON.stringify({
+      status: true,
+      data: { status: "success", amount: 25_000, currency: "NGN" },
+    }), { status: 200 });
+  };
+  try {
+    const verification = await new HttpPaystackClient().verifyTransaction(
+      secretKey,
+      "reference-test",
+    );
+    assert.equal(verification.status, "success");
+    assert.equal(calls, 3);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("Paystack initialization uses an explicit timeout without retrying", async () => {
+  const originalFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async (_url, options) => {
+    calls += 1;
+    assert.ok(options.signal instanceof AbortSignal);
+    throw new Error("temporary network failure");
+  };
+  try {
+    await assert.rejects(
+      new HttpPaystackClient().initializeTransaction(secretKey, {
+        amount: 25_000,
+        currency: "NGN",
+        reference: "reference-test",
+        email: "test@example.com",
+      }),
+      /temporary network failure/,
+    );
+    assert.equal(calls, 1);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 function createFakeClient(verification = {
   status: "success",
   amount: 25_000,
@@ -286,6 +335,9 @@ test("Paystack funding duplicate webhooks credit a wallet once", {
     (await db.collection("wallets").doc(intent.uid).get()).get("balanceKobo"),
     25_000,
   );
+  const wallet = await db.collection("wallets").doc(intent.uid).get();
+  assert.equal(wallet.get("totalInKobo"), 25_000);
+  assert.equal(wallet.get("totalOutKobo"), 0);
   assert.equal(
     (await db.collection("transactions")
       .where("providerReference", "==", intent.reference)
@@ -318,6 +370,9 @@ test("concurrent Paystack webhook and owner verification credit once", {
     (await db.collection("wallets").doc(intent.uid).get()).get("balanceKobo"),
     25_000,
   );
+  const wallet = await db.collection("wallets").doc(intent.uid).get();
+  assert.equal(wallet.get("totalInKobo"), 25_000);
+  assert.equal(wallet.get("totalOutKobo"), 0);
   assert.equal(
     (await db.collection("ledgerEntries").where("uid", "==", intent.uid).get())
       .docs.filter((document) => document.get("reason") === "paystack_funding")

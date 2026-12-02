@@ -453,7 +453,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
       _errorMessage = null;
     });
     try {
-      final response = await FirebaseFunctions.instance
+      final response = await regionalFunctions
           .httpsCallable('signInWithCustomerPassword')
           .call<Map<String, dynamic>>({
             'phoneNumber': _normalizedPhone,

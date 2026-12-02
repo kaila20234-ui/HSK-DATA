@@ -26,23 +26,80 @@ The Dart package is `hsk_data`, and the Android application ID is
 Copy the template to the ignored local configuration file, then replace every
 `YOUR_...` value with the Android app values from Firebase Console, including
 the real project ID. Do not commit the local file. `.firebaserc` and
-`lib/firebase_options.local.json` are ignored by Git.
+`lib/firebase_options.local.json` are ignored by Git. This project’s
+`lib/firebase_options.dart` reads compile-time Dart defines; it deliberately
+does not contain generated production Firebase options.
 
 ```powershell
 Copy-Item .\firebase_options.example.json .\lib\firebase_options.local.json
 ```
 
-Run and build in real Firebase mode with no emulator or development flags:
+To register separate Android apps and generate the real options for staging and
+production, install the FlutterFire CLI and run these from the repository root.
+Use the actual Firebase project IDs:
 
 ```powershell
-flutter run -d <DEVICE_ID> --dart-define-from-file=lib/firebase_options.local.json
-flutter build apk --release --dart-define-from-file=lib/firebase_options.local.json
+dart pub global activate flutterfire_cli
+flutterfire configure --project=<STAGING_PROJECT_ID> --platforms=android `
+  --android-package-name=com.hskdata.mobile `
+  --out=firebase_options.staging.generated.dart
+flutterfire configure --project=<PRODUCTION_PROJECT_ID> --platforms=android `
+  --android-package-name=com.hskdata.mobile `
+  --out=firebase_options.production.generated.dart
+```
+
+The Firestore database location is permanent after creation. Set the required
+Functions `FUNCTIONS_REGION` parameter to the region matching that database
+location, and pass the same value to Flutter using
+`--dart-define=FUNCTIONS_REGION=<REGION>`. The current default build region is
+`us-central1`; change the Flutter define and Functions parameter together if
+the database is in another supported region.
+
+Copy `firebase_options.example.json` to `firebase_options.staging.json` and
+`firebase_options.production.json`, then populate each from its corresponding
+generated options file. These ignored Dart-define files select the project at
+build time:
+
+```powershell
+flutter run -d <DEVICE_ID> --dart-define=FUNCTIONS_REGION=us-central1 `
+  --dart-define-from-file=firebase_options.staging.json
+flutter run -d <DEVICE_ID> --dart-define=FUNCTIONS_REGION=us-central1 `
+  --dart-define-from-file=firebase_options.production.json
 ```
 
 `FIREBASE_PROJECT_ID` and `FIREBASE_STORAGE_BUCKET` have no real-mode defaults.
-The demo project and bucket are used only when `USE_FIREBASE_EMULATORS=true`.
-The Firebase API key and app identifiers are loaded from the local compile-time
-configuration, never embedded as real-project values in Dart source.
+The demo project and bucket and the emulator placeholder app options are
+accepted only in debug emulator mode. Release builds reject emulator flags and
+emulator placeholder options; missing or invalid real options block startup.
+
+### Android release bundle
+
+Release builds must be signed with an upload keystore, never the debug key.
+Create `android/key.properties` with the keystore values below and use the
+absolute path to the keystore in `storeFile`. Both `key.properties` and JKS
+keystores are ignored by Git; do not commit them.
+
+```properties
+storePassword=<STORE_PASSWORD>
+keyPassword=<KEY_PASSWORD>
+keyAlias=<KEY_ALIAS>
+storeFile=C:/absolute/path/to/upload-keystore.jks
+```
+
+The Android package ID is `com.hskdata.mobile`; the current version is
+`1.0.0+1` (version name `1.0.0`, version code `1`). Increment the build number
+for each Play Store upload. Build the production app bundle with Dart
+obfuscation and retain `build/symbols` for crash symbolication:
+
+```powershell
+flutter build appbundle --release --obfuscate --split-debug-info=build/symbols `
+  --dart-define=FUNCTIONS_REGION=us-central1 `
+  --dart-define-from-file=firebase_options.production.json
+```
+
+To build the staging app bundle instead, use
+`--dart-define-from-file=firebase_options.staging.json`. Android R8 minification
+is not enabled; Flutter’s `--obfuscate` applies to Dart code.
 
 ## App language
 
@@ -197,6 +254,24 @@ concurrent purchase balance protection. It also verifies support report
 storage, authentication-derived ownership, input validation, and the hourly
 submission limit. It refuses non-loopback emulator hosts.
 
+### Backfill wallet totals
+
+Wallet summaries use aggregate totals stored on each wallet. Older wallets are
+backfilled automatically the first time their summary or a ledger mutation
+needs the missing totals. To migrate the remaining wallets, run the resumable
+backfill from the repository root. It is a dry run unless `--apply` is passed;
+progress is checkpointed in `migrationState/walletTotalsBackfill`:
+
+```powershell
+node .\functions\scripts\backfill-wallet-totals.cjs `
+  --project <PROJECT_ID>
+node .\functions\scripts\backfill-wallet-totals.cjs `
+  --project <PROJECT_ID> --apply --confirm-production
+```
+
+Real-project writes require `--confirm-production`. For an emulator, set
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` and omit that flag.
+
 ## VTpass provider setup
 
 The server can use VTpass for airtime, data, electricity, and TV. Start with a
@@ -209,6 +284,52 @@ deploying:
 | --- | --- |
 | Sandbox | `https://sandbox.vtpass.com/api` |
 | Live | `https://vtpass.com/api` |
+
+`APP_ENV` is a required Functions parameter with no default; choose only
+`staging` or `production`. Set it alongside `VTPASS_BASE_URL` in the ignored
+`functions/.env.<project-id>` file used for that deployment, or provide both
+parameters through the deployment environment:
+
+```dotenv
+# Staging project
+APP_ENV=staging
+VTPASS_BASE_URL=https://sandbox.vtpass.com/api
+```
+
+For production, set `APP_ENV=production` and
+`VTPASS_BASE_URL=https://vtpass.com/api`. Paystack credentials are secrets, not
+`.env` values. The Functions guard rejects mismatched environment, provider
+host, or Paystack key mode; the emulator startup script selects staging and
+uses a local placeholder test-mode key.
+
+### Functions region and runtime sizing
+
+`FUNCTIONS_REGION` is required and has no default. It must match the selected
+Flutter `--dart-define=FUNCTIONS_REGION=...` and should match the Firestore
+database location. A Firestore location cannot be changed after the database
+is created. `functions/.env.local` uses `FUNCTIONS_REGION=us-central1` for the
+local emulator.
+
+The Functions runtime options are configurable with `FUNCTION_MAX_INSTANCES`
+(100), `FUNCTION_CONCURRENCY` (40), `FUNCTION_MEMORY` (`512MiB`), and
+`FUNCTION_TIMEOUT_SECONDS` (120). Hot-path functions use
+`MIN_INSTANCES_HOT`; set it to `0` in staging. Admin functions are capped by
+`ADMIN_MAX_INSTANCES` (2) and support submission by `SUPPORT_MAX_INSTANCES`
+(3). Firestore triggers use `FUNCTION_TRIGGER_MAX_INSTANCES` (10), scheduled
+functions use `FUNCTION_SCHEDULED_MAX_INSTANCES` (1),
+`FUNCTION_RECONCILIATION_TIMEOUT_SECONDS` (300), and
+`FUNCTION_MONITOR_TIMEOUT_SECONDS` (60). The VTpass balance alert and hard-floor values are
+`VTPASS_MIN_BALANCE_KOBO` (10,000,000) and `VTPASS_HARD_FLOOR_KOBO`
+(1,000,000). `PROVIDER_OUTCOME_THRESHOLD` defaults to 5; the purchase circuit
+opens after more than that many unknown or insufficient-balance outcomes in a
+10-minute window. The status document is cached for 15 seconds per instance.
+An admin can close the circuit with the `closeProviderCircuitBreaker` callable.
+
+The VTpass client uses 20-second HTTP timeouts. Purchase (`pay`) is never
+retried; status requery can retry twice. Paystack initialization is not retried,
+while verification can retry twice. Terminal transaction notifications are
+sent asynchronously by a status-change trigger with a Firestore idempotency
+marker; push delivery is no longer awaited in the purchase request.
 
 Set all credentials as Firebase Functions secrets; do not put their values in
 source code or logs:
@@ -228,6 +349,15 @@ credentials separate. Production transactions stay disabled until live VTpass
 credentials, the live API base URL, and both Paystack secrets are configured.
 Paystack wallet funding is the production wallet-funding route; the client
 never credits a balance.
+
+The scheduled balance monitor uses VTpass's documented
+[Get VTpass Wallet Balance](https://vtpass.com/documentation/get-vtpass-wallet-balance/)
+endpoint (`GET /api/balance`); GET authentication is `api-key` plus
+`public-key`. It alerts at most once per hour below the configured minimum and
+opens the purchase circuit below the hard floor. Low/unknown provider outcomes
+also open the purchase circuit after crossing the configured 10-minute
+threshold. These controls do not automatically refund transactions whose
+provider outcome is unknown.
 
 The VTpass-to-catalog mapping is fixed in the Functions provider. The catalog
 `network` values must match the left column:
@@ -261,20 +391,38 @@ must pass the corresponding server verification callable before PIN entry.
 
 For sandbox testing, VTpass documents these scenarios:
 
-| Product | Success value | Verification value |
+| Product | Sandbox scenario phone | Simulated result |
 | --- | --- | --- |
-| Airtime and data | `08011111111` | Not applicable |
+| Airtime and data (all documented networks) | `08011111111` | Success |
+| Airtime and data (all documented networks) | `201000000000` | Pending |
+| Airtime and data (all documented networks) | `500000000000` | Unexpected response |
+| Airtime and data (all documented networks) | `400000000000` | No response |
+| Airtime and data (all documented networks) | `300000000000` | Timeout |
+
+Other sandbox biller test inputs:
+
+| Product | Biller test input | Verification test input |
+| --- | --- | --- |
 | Prepaid electricity | `1111111111111` | `1111111111111` |
 | Postpaid electricity | `1010101010101` | `1010101010101` |
 | DStv, GOtv, and StarTimes | `1212121212` | `1212121212` |
 
-The documented transaction scenario values are `201000000000` (pending),
-`500000000000` (unexpected response), `400000000000` (no response), and
-`300000000000` (timeout); other test biller values simulate failure. Test
-timeouts and all unclear responses as pending, then requery with the original
-request ID. The server creates that ID once, stores it on the transaction, and
-reuses it for pay and requery. Only code `000` with transaction status
-`delivered` is successful. Unknown or ambiguous results do not trigger refunds.
+Use these phone values only when `WALLET_PROVIDER=vtpass` and
+`VTPASS_BASE_URL` uses the `sandbox.vtpass.com` host. Other phone values follow
+the normal Nigerian phone validation. In a non-release Flutter build, the
+scenario numbers are accepted only when this define is enabled:
+
+```powershell
+flutter run --dart-define=ALLOW_SANDBOX_TEST_PHONES=true
+```
+
+The client ignores the flag in release builds, and the server rejects scenario
+phones against the live VTpass URL regardless of client settings. Other test
+biller values simulate failure. Test timeouts and all unclear responses as
+pending, then requery with the original request ID. The server creates that ID
+once, stores it on the transaction, and reuses it for pay and requery. Only
+code `000` with transaction status `delivered` is successful. Unknown or
+ambiguous results do not trigger refunds.
 
 VTpass response code `027` means the request IP is not whitelisted. Ask VTpass
 support whether sandbox and live require a whitelisted outbound IP, and, if so,
@@ -384,8 +532,8 @@ rules.
 
 ## Requirements before live launch
 
-Cloud Functions are configured for Node.js 22 and the `us-central1` region.
-The mock service provider has no required secrets and `WALLET_PROVIDER` defaults
+Cloud Functions are configured for Node.js 22. `FUNCTIONS_REGION` is required;
+the mock service provider has no required secrets and `WALLET_PROVIDER` defaults
 to `mock`; it is available only in the Functions emulator. Production airtime,
 data, electricity, and TV purchases require the VTpass live configuration above.
 Internal HSK-DATA-to-HSK-DATA transfers use atomic ledger entries and do not
@@ -393,13 +541,16 @@ depend on VTpass, but they are not bank payouts. SMTP secrets are required to
 enable production admin email OTP. `FUNCTIONS_EMULATOR` is managed by Firebase.
 Never set `FUNCTIONS_EMULATOR`, `FIREBASE_DEBUG_MODE`, or
 `FIRESTORE_EMULATOR_HOST` in any `functions/.env*` file or deploy configuration.
+The deployment environment is selected with `APP_ENV`; keep emulator-only
+environment variables out of all deploy configurations.
 
 ### Paystack wallet funding
 
 Wallet funding uses Paystack transaction initialization and server-side
-verification. The maximum funding amount is configured in
-`functions/src/limits.ts`. Set the Paystack secret key and webhook signing
-secret for the Firebase project:
+verification. The default amount bounds are in `functions/src/limits.ts` and
+are configurable with `WALLET_FUNDING_MIN_AMOUNT_KOBO` and
+`WALLET_FUNDING_MAX_AMOUNT_KOBO`. Set the Paystack secret key and webhook
+signing secret for the Firebase project:
 
 ```powershell
 $projectId = Read-Host "Firebase project ID"
@@ -416,9 +567,72 @@ Never use a live secret in a test deployment.
 
 `reconcileProcessingTransactions` is a Functions v2 scheduled function
 configured to run every five minutes. When deployed, Firebase provisions its
-Cloud Scheduler job in `us-central1`; the project must have Cloud Scheduler
-enabled and billing configured. This has not been deployed or verified in the
-Firebase Console.
+Cloud Scheduler job in the configured Functions region; the project must have
+Cloud Scheduler enabled and billing configured. This has not been deployed or
+verified in the Firebase Console.
+
+### Tomorrow: staging test and production switch
+
+1. Generate real FlutterFire options separately for staging and production as
+   described above. Copy `firebase_options.staging.json.example` to
+   `firebase_options.staging.json`, and the production example to
+   `firebase_options.production.json`; populate each with its own Firebase
+   project values. Copy `functions/.env.staging.example` to
+   `functions/.env.<STAGING_PROJECT_ID>` and
+   `functions/.env.production.example` to
+   `functions/.env.<PRODUCTION_PROJECT_ID>`. Replace every `REPLACE_ME_` value
+   with the selected region, runtime limits, approved payment limits, and
+   customer email domain. Keep project IDs and options matched. Copy
+   replace the sandbox variation codes and prices in `catalog.staging.json`
+   locally. For production, copy
+   `catalog.production.example.json` to `catalog.production.json` and enter
+   live variation codes and approved prices. These local configuration files
+   are ignored; never put payment credentials or other secrets in them.
+2. Set credentials directly into Secret Manager using hidden prompts. From
+   PowerShell run
+   `.\scripts\set-secrets.ps1 --project <STAGING_PROJECT_ID>`; from Bash run
+   `bash ./scripts/set-secrets.sh --project <STAGING_PROJECT_ID>`. Repeat for the
+   production project only when its live credentials are ready. The scripts
+   cover Paystack, VTpass, admin OTP, and SMTP secrets; a blank
+   `ADMIN_OTP_HASH_SECRET` prompt generates a random 48-byte secret. Secret
+   input is sent to Firebase CLI through standard input and is not saved to
+   disk or printed.
+3. Before deployment, run
+   `npm --prefix functions run preflight -- --env staging`. It checks the
+   selected project options, project-specific Functions parameters, Paystack
+   key mode, VTpass host, catalog values, and required Firestore indexes. It
+   reports only pass/fail for the Paystack key. Resolve every placeholder
+   before proceeding.
+4. Deploy the staging project:
+   `firebase deploy --project <STAGING_PROJECT_ID>`. Configure test-mode
+   Paystack and sandbox VTpass credentials only. The Functions deployment
+   reads its non-secret parameters from
+   `functions/.env.<STAGING_PROJECT_ID>`.
+5. In the **Paystack test-mode** dashboard, open **Settings > API Keys &
+   Webhooks** and set the webhook URL to
+   `https://<FUNCTIONS_REGION>-<STAGING_PROJECT_ID>.cloudfunctions.net/paystackWebhook`.
+   Save the test-mode signing secret to the same staging project. Test and
+   live dashboards have separate webhook URLs and signing secrets.
+6. Seed the staging catalog after reviewing its contents:
+   `npm --prefix functions run seed:catalog:staging -- --project <STAGING_PROJECT_ID> --file ..\catalog.staging.json --confirm-staging`.
+   The command requires typing the exact staging project ID before writing.
+7. Build and install the staging debug app with its region and Firebase options:
+   `flutter run --dart-define=FUNCTIONS_REGION=<FUNCTIONS_REGION> --dart-define=ALLOW_SANDBOX_TEST_PHONES=true --dart-define-from-file=firebase_options.staging.json`.
+   Exercise VTpass sandbox airtime/data scenarios: `08011111111` should
+   succeed, `201000000000` should remain pending, `400000000000` simulates no
+   response, `300000000000` simulates timeout, and `500000000000` simulates an
+   unexpected response. Confirm ambiguous outcomes remain pending and verify
+   by requery; do not infer a refund from a timeout. Test the funding webhook
+   and missed-webhook verification in Paystack test mode as well.
+8. For the production switch, populate and independently review
+   `catalog.production.json`, the production options and project-specific
+   parameters, and live VTpass/Paystack credentials. Run
+   `npm --prefix functions run preflight -- --env production`, deploy only
+   with the production project ID, set the **live-mode** Paystack webhook URL
+   to `https://<FUNCTIONS_REGION>-<PRODUCTION_PROJECT_ID>.cloudfunctions.net/paystackWebhook`,
+   and seed with the production seeder's `--confirm-production` safeguard.
+   Build the release bundle with `firebase_options.production.json`; never
+   enable sandbox test phones in a release build.
 
 Create the provider accounts before enabling real services:
 

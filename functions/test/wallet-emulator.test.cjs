@@ -3,6 +3,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const { test } = require("node:test");
 
 const projectId = "demo-hsk-data";
+const functionsRegion = process.env.FUNCTIONS_REGION || "us-central1";
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
 const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
 const functionsHost = process.env.FUNCTIONS_EMULATOR_HOST || "127.0.0.1:5001";
@@ -32,7 +33,7 @@ const db = getFirestore();
 
 async function callable(name, token, data = {}, ipAddress = "127.0.0.1") {
   const response = await fetch(
-    `http://${functionsHost}/${projectId}/us-central1/${name}`,
+    `http://${functionsHost}/${projectId}/${functionsRegion}/${name}`,
     {
       method: "POST",
       headers: {
@@ -55,7 +56,7 @@ async function callable(name, token, data = {}, ipAddress = "127.0.0.1") {
 
 async function publicCallable(name, data = {}) {
   const response = await fetch(
-    `http://${functionsHost}/${projectId}/us-central1/${name}`,
+    `http://${functionsHost}/${projectId}/${functionsRegion}/${name}`,
     {
       method: "POST",
       headers: {
@@ -72,6 +73,16 @@ async function publicCallable(name, data = {}) {
     throw error;
   }
   return body.result ?? body.data;
+}
+
+async function waitForDocumentValue(ref, field, expected, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snapshot = await ref.get();
+    if (snapshot.get(field) === expected) return snapshot;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(`Timed out waiting for ${field}=${expected}.`);
 }
 
 async function createUser() {
@@ -185,8 +196,43 @@ async function seedCatalog() {
       updatedAt: FieldValue.serverTimestamp(),
     });
   }
+  batch.set(db.collection("catalogMeta").doc("airtimeNetworks"), {
+    activeNetworks: ["mtn"],
+    updatedAt: FieldValue.serverTimestamp(),
+  });
   await batch.commit();
 }
+
+test("wallet summary lazily backfills missing ledger totals", {
+  skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
+}, async () => {
+  const user = await createUser();
+  const walletRef = db.collection("wallets").doc(user.uid);
+  await walletRef.set({ balanceKobo: 5_000, currency: "NGN" });
+  await db.collection("ledgerEntries").doc(randomUUID()).set({
+    uid: user.uid,
+    type: "credit",
+    amountKobo: 10_000,
+  });
+  await db.collection("ledgerEntries").doc(randomUUID()).set({
+    uid: user.uid,
+    type: "debit",
+    amountKobo: 5_000,
+  });
+
+  assert.deepEqual(
+    await callable("getWalletSummary", user.token),
+    { balanceKobo: 5_000, totalInKobo: 10_000, totalOutKobo: 5_000 },
+  );
+  await walletRef.update({
+    totalInKobo: FieldValue.delete(),
+    totalOutKobo: FieldValue.delete(),
+  });
+  await callable("devCreditWallet", user.token, { amountKobo: 100_000 });
+  const wallet = await walletRef.get();
+  assert.equal(wallet.get("totalInKobo"), 110_000);
+  assert.equal(wallet.get("totalOutKobo"), 5_000);
+});
 
 test("emulator purchases are authoritative, idempotent, refundable, and transfers are atomic", {
   skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
@@ -216,6 +262,9 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
   await callable("unregisterFcmToken", sender.token, { token: fcmToken });
   assert.equal((await db.collection("fcmTokens").doc(tokenId).get()).exists, false);
   await callable("devCreditWallet", sender.token, { amountKobo: 100000 });
+  const fundedSenderWallet = await db.collection("wallets").doc(sender.uid).get();
+  assert.equal(fundedSenderWallet.get("totalInKobo"), 100000);
+  assert.equal(fundedSenderWallet.get("totalOutKobo"), 0);
   await assert.rejects(
     callable("devCreditWallet", sender.token, { amountKobo: 1 }),
     (error) => error.code === "INVALID_ARGUMENT",
@@ -289,6 +338,9 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     (await callable("getWalletSummary", sender.token)).balanceKobo,
     90000,
   );
+  const afterPurchase = await db.collection("wallets").doc(sender.uid).get();
+  assert.equal(afterPurchase.get("totalInKobo"), 100000);
+  assert.equal(afterPurchase.get("totalOutKobo"), 10000);
   const firstPage = await callable("listTransactions", sender.token, {
     limit: 1,
   });
@@ -323,6 +375,9 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     (await callable("getWalletSummary", sender.token)).balanceKobo,
     90000,
   );
+  const afterRefund = await db.collection("wallets").doc(sender.uid).get();
+  assert.equal(afterRefund.get("totalInKobo"), 110000);
+  assert.equal(afterRefund.get("totalOutKobo"), 20000);
 
   const pending = await callable("createPurchase", sender.token, {
     service: "airtime",
@@ -388,6 +443,10 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     (await callable("getWalletSummary", receiver.token)).balanceKobo,
     20000,
   );
+  const senderTotals = await db.collection("wallets").doc(sender.uid).get();
+  const receiverTotals = await db.collection("wallets").doc(receiver.uid).get();
+  assert.equal(senderTotals.get("totalOutKobo"), 50000);
+  assert.equal(receiverTotals.get("totalInKobo"), 20000);
 
   await assert.rejects(
     callable("createTransfer", sender.token, {
@@ -511,6 +570,11 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     (await callable("getWalletSummary", customAirtimeUser.token)).balanceKobo,
     77450,
   );
+  const customWallet = await db.collection("wallets")
+    .doc(customAirtimeUser.uid)
+    .get();
+  assert.equal(customWallet.get("totalInKobo"), 100000);
+  assert.equal(customWallet.get("totalOutKobo"), 22550);
 });
 
 test("Firestore emulator rules deny client document reads and writes", {
@@ -707,6 +771,10 @@ test("admin data pricing and special status control displayed and charged prices
     regularPriceKobo: 10000,
     specialPriceKobo: 8000,
   });
+  const airtimeMeta = await db.collection("catalogMeta")
+    .doc("airtimeNetworks")
+    .get();
+  assert.deepEqual(airtimeMeta.get("activeNetworks"), ["mtn"]);
   await callable("setSpecialAccountStatus", adminToken, {
     uid: specialUser.uid,
     isSpecialAccount: true,
@@ -936,6 +1004,7 @@ test("biller verification is authenticated, masks names, and rate limits per use
     meterNumber: "1111111111111",
     meterType: "Prepaid",
   });
+
   assert.deepEqual(Object.keys(meter), ["maskedName"]);
   assert.equal(meter.maskedName, "E**** M**** C****");
 
@@ -962,4 +1031,55 @@ test("biller verification is authenticated, masks names, and rate limits per use
       error.code === "RESOURCE_EXHAUSTED" &&
       error.message === "Too many biller checks. Try again later.",
   );
+});
+
+test("open purchase circuit refuses before wallet debit", {
+  skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
+}, async () => {
+  const user = await createUser();
+  await callable("devCreditWallet", user.token, { amountKobo: 100_000 });
+  const statusRef = db.collection("systemStatus").doc("providers");
+  await statusRef.set({ purchasesEnabled: false }, { merge: true });
+  const walletRef = db.collection("wallets").doc(user.uid);
+  const balanceBefore = (await walletRef.get()).get("balanceKobo");
+
+  await assert.rejects(
+    callable("createPurchase", user.token, {
+      service: "airtime",
+      details: {
+        network: "mtn",
+        phone: "08012345678",
+        catalogItemId: "airtime-mtn-100",
+      },
+      idempotencyKey: `circuit-${randomUUID()}`,
+      pin: "2468",
+    }),
+    (error) =>
+      error.code === "FAILED_PRECONDITION" &&
+      error.message === "Service temporarily unavailable.",
+  );
+  assert.equal((await walletRef.get()).get("balanceKobo"), balanceBefore);
+  await statusRef.delete();
+});
+
+test("transaction status notification trigger claims an idempotency marker once", {
+  skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
+}, async () => {
+  const transactionRef = db.collection("transactions").doc(randomUUID());
+  const markerRef = db.collection("transactionNotifications")
+    .doc(transactionRef.id);
+  await transactionRef.set({
+    uid: "notification-test-user",
+    amountKobo: 10_000,
+    status: "processing",
+  });
+  await transactionRef.update({ status: "success" });
+  const sentMarker = await waitForDocumentValue(markerRef, "status", "sent");
+  const firstStartedAt = sentMarker.get("startedAt").toMillis();
+
+  await transactionRef.update({ status: "failed" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const markerAfterDuplicate = await markerRef.get();
+  assert.equal(markerAfterDuplicate.get("status"), "sent");
+  assert.equal(markerAfterDuplicate.get("startedAt").toMillis(), firstStartedAt);
 });

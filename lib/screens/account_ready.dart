@@ -25,7 +25,7 @@ class _AccountProvisioningScreenState
   bool _pinSetupCompleted = false;
 
   Future<_ProvisionedAccount> _createOrLoadProfile() async {
-    final response = await FirebaseFunctions.instance
+    final response = await regionalFunctions
         .httpsCallable('ensureAccountProfile')
         .call<Map<String, dynamic>>();
     final accountNumber = response.data['accountNumber'];
@@ -39,7 +39,7 @@ class _AccountProvisioningScreenState
 
     final isDevEmulatorAccount =
         useFirebaseEmulators && widget.user.phoneNumber == null;
-    final pinStatus = await FirebaseFunctions.instance
+    final pinStatus = await regionalFunctions
         .httpsCallable('customerPasswordStatus')
         .call<Map<String, dynamic>>();
     final hasSignInPin = pinStatus.data['hasPassword'];
@@ -152,7 +152,7 @@ class _CustomerPinSetupScreenState extends State<_CustomerPinSetupScreen> {
       _error = null;
     });
     try {
-      final response = await FirebaseFunctions.instance
+      final response = await regionalFunctions
           .httpsCallable('setCustomerPassword')
           .call<Map<String, dynamic>>({'pin': _pinController.text});
       final customToken = response.data['customToken'];

@@ -12,7 +12,9 @@
     "test:rules": "firebase emulators:exec --project demo-hsk-data --config ../firebase.json --only firestore,storage \"node --test --test-concurrency=1 test/rules.test.cjs\"",
     "test:emulator": "npm run build && node --test --test-concurrency=1 test/wallet-emulator.test.cjs",
     "seed:catalog": "node scripts/seed-catalog.cjs",
+    "seed:catalog:staging": "node scripts/seed-catalog-staging.cjs",
     "seed:catalog:production": "node scripts/seed-catalog-production.cjs",
+    "preflight": "node scripts/preflight.cjs",
     "set-admin-claim": "node scripts/set-admin-claim.cjs"
   },
   "dependencies": {

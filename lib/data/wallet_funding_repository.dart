@@ -68,7 +68,7 @@ class FirebaseWalletFundingRepository implements WalletFundingRepository {
 
   final FirebaseFunctions? _functions;
 
-  FirebaseFunctions get _callables => _functions ?? FirebaseFunctions.instance;
+  FirebaseFunctions get _callables => _functions ?? regionalFunctions;
 
   @override
   Future<WalletFundingInitialization> initializeWalletFunding({
