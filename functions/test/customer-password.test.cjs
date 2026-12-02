@@ -4,6 +4,7 @@ const {
   makeCustomerPasswordRecord,
   normalizeCustomerPhone,
   validateCustomerPassword,
+  validateCustomerPin,
   verifyCustomerPassword,
 } = require("../lib/customer-password.js");
 
@@ -35,6 +36,16 @@ test("requires a long password with letters and numbers", () => {
   ]) {
     assert.throws(
       () => validateCustomerPassword(value),
+      (error) => error.code === "invalid-argument",
+    );
+  }
+});
+
+test("accepts only six decimal digits for a new customer sign-in PIN", () => {
+  assert.equal(validateCustomerPin("012345"), "012345");
+  for (const value of ["12345", "1234567", "12a456", "", 123456]) {
+    assert.throws(
+      () => validateCustomerPin(value),
       (error) => error.code === "invalid-argument",
     );
   }

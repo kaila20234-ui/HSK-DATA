@@ -139,7 +139,10 @@ class SettingsStore {
       return;
     }
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setBool(_biometricKey, enabled);
+    final saved = await preferences.setBool(_biometricKey, enabled);
+    if (!saved) {
+      throw StateError('Could not save the biometric unlock setting.');
+    }
   }
 
   Future<int> readLockTimeoutMinutes() async {

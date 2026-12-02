@@ -67,7 +67,7 @@ client in the current implementation.
 | `lib/firebase_options.dart` | Compile-time Firebase configuration and emulator selection. |
 | `functions/src/index.ts` | Callable Cloud Functions and server-side account setup. |
 | `functions/src/data-pricing.ts` | Validates regular/special data prices and selects the effective server-side price. |
-| `functions/src/customer-password.ts` | Validates customer phone/password input and creates/verifies salted scrypt password hashes. |
+| `functions/src/customer-password.ts` | Validates customer phone and six-digit sign-in PIN input, with legacy password compatibility, and creates/verifies salted scrypt hashes. |
 | `lib/admin_main.dart` and `lib/admin/` | Separate Flutter web admin portal entry point and interface. |
 | `functions/src/wallet-model.ts` | Shared server-side wallet, ledger, transaction, and catalog record types. |
 | `functions/src/transaction-idempotency.ts` | Stable per-user idempotency document IDs. |
@@ -160,10 +160,10 @@ main()
               └─ authStateChanges()
                   ├─ waiting ──> loading screen
                   ├─ error ──> authentication error screen
-                      ├─ no user ──> phone/password sign-in or verified-phone recovery
+                      ├─ no user ──> phone/PIN sign-in or verified-phone recovery
                   └─ signed-in user
                       └─ ensureAccountProfile callable
-                              ├─ no password or verified-phone recovery ──> set password
+                              ├─ no sign-in PIN or verified-phone recovery ──> set PIN
                               ├─ error ──> account setup error screen
                               ├─ new account ──> welcome ── Continue ──> shell
                               └─ returning account ────────────────> shell
@@ -171,22 +171,24 @@ main()
 
 ### Phone sign-in
 
-`_PhoneSignInScreen` offers phone/password sign-in for returning customers and
-phone verification by SMS for account creation or password recovery. Phone
+`_PhoneSignInScreen` offers phone/PIN sign-in for returning customers and
+phone verification by SMS for account creation or PIN recovery. Phone
 verification uses `FirebaseAuth.verifyPhoneNumber` and accepts a six-digit
 code; Firebase can also complete verification automatically on supported
 devices. A successful phone verification is the proof of ownership required
-to create or reset the password.
+to create or reset the sign-in PIN.
 
-The customer password is validated and stored server-side as a salted scrypt
+The six-digit customer sign-in PIN is stored server-side as a salted scrypt
 hash in `customerCredentials/{uid}`. It is never stored in Firebase Auth or
-the Flutter app. `signInWithCustomerPassword` checks the phone/password pair,
-tracks failed attempts, locks after five failures for 15 minutes, and returns a
-Firebase custom token on success. A verified-phone session must set or reset
-the password, then exchanges to a password-authenticated custom-token session.
-Firebase Auth persistence keeps that session signed in across app restarts, so
-ordinary returns do not send an SMS. Forgot-password recovery requires phone
-verification again. Emulator SMS codes are not real SMS messages.
+the Flutter app. Existing password records remain usable until the customer
+resets them to a PIN. `signInWithCustomerPassword` checks the phone/credential
+pair, locks the credential after five failed attempts for 15 minutes, and
+returns a Firebase custom token on success. Per-account/IP and per-IP limits
+also apply. A verified-phone session must set or reset the PIN, then exchanges
+to a custom-token session. Firebase Auth persistence keeps that session signed
+in across app restarts, so ordinary returns do not send an SMS. PIN recovery
+requires phone verification again. Emulator SMS codes are not real SMS
+messages.
 
 ### Profile provisioning
 
@@ -194,10 +196,10 @@ After `authStateChanges()` supplies a signed-in user,
 `_AccountProvisioningScreen` calls the `ensureAccountProfile` HTTPS callable.
 It checks the returned account number, phone number and first-account flag.
 It then checks `customerPasswordStatus`. New phone-authenticated accounts must
-set a password before continuing. A verified-phone recovery session must set a
-new password; the server returns a custom token so the app switches back to
-password sign-in without another SMS. Returning password sessions go directly
-to the shell. New accounts see a short welcome screen before continuing to
+set a sign-in PIN before continuing. A verified-phone recovery session must set
+a new PIN; the server returns a custom token so the app switches back to
+PIN sign-in without another SMS. Returning PIN sessions go directly to the
+shell. New accounts see a short welcome screen before continuing to
 `HskDataShell`. The shell loads the profile via `getProfile` before showing
 Home. Provisioning errors offer retry.
 
@@ -290,15 +292,17 @@ in `functions/src/limits.ts`.
   the price appropriate to the signed-in user's `users/{uid}.isSpecialAccount`
   status. It does not disclose the unused price to the customer.
 - `createPurchase` accepts service details, an idempotency key, and a PIN.
-  Prices are loaded from an active catalog item on the server. For data plans,
-  the purchase transaction also reads the user's special-account status and
-  charges the matching price. The charged price and whether the special price
-  applied are stored in the transaction, so future edits do not change its
-  history. A Firestore transaction atomically checks limits and idempotency,
-  debits the wallet, and writes a debit ledger record plus a `processing`
-  transaction. The provider is called only after that transaction commits.
-  Confirmed failures refund through a second wallet/ledger transaction;
-  ambiguous outcomes remain processing.
+  Data and bill prices are loaded from an active catalog item on the server.
+  For data plans, the purchase transaction also reads the user's
+  special-account status and charges the matching price. Typed airtime
+  requests instead provide an amount in kobo; the server enforces the ₦100 to
+  ₦100,000 range and charges that exact amount. The charged price and whether a
+  data special price was applied are stored in the transaction, so future
+  edits do not change its history. A Firestore transaction atomically checks
+  limits and idempotency, debits the wallet, and writes a debit ledger record
+  plus a `processing` transaction. The provider is called only after that
+  transaction commits. Confirmed failures refund through a second
+  wallet/ledger transaction; ambiguous outcomes remain processing.
 - `getAdminDataPlans`, `listAdminUsers`, `searchAdminUsers`,
   `updateDataPlanPricing`, and `setSpecialAccountStatus` require a Firebase
   Auth custom claim `admin: true`. They expose data-plan prices and user
@@ -437,9 +441,10 @@ do not loosen the rules broadly to enable it.
   `users/{uid}` and verified server-side with transactional attempt limits.
   Legacy salted SHA-256 records upgrade after a successful verification.
   Secure local storage is used only for the explicit no-Firebase preview path.
-- Customer password sign-in attempts are rate-limited per account/source-IP and
-  source-IP window. The Firestore `expiresAt` TTL policy cleans up hashed
-  rate-limit records; deploy the field override in `firestore.indexes.json`.
+- Customer sign-in PIN attempts lock the credential after five failures for
+  15 minutes and are also rate-limited per account/source-IP and source-IP
+  window. The Firestore `expiresAt` TTL policy cleans up hashed rate-limit
+  records; deploy the field override in `firestore.indexes.json`.
 - Biometric preference and app-lock timeout settings are local device settings;
   they do not replace authentication or server authorization.
 - Provider credentials are not part of the Flutter app. The README requires
@@ -491,7 +496,7 @@ that no payment will be made.
 | --- | --- |
 | Flutter Android app shell and light/dark theme | Implemented; sample shell is debug-preview-only. |
 | Firebase initialization and local emulator routing | Implemented; real project ID and bucket must be supplied at compile time, with demo defaults only in emulator mode. |
-| Customer authentication | Phone verification for registration/recovery; phone and password for returning sign-ins. Passwords are salted scrypt hashes stored server-side; failed logins lock for 15 minutes after five attempts. |
+| Customer authentication | Phone verification for registration/recovery; six-digit PIN for new returning sign-ins. Existing passwords remain accepted until reset. Credentials are salted scrypt hashes stored server-side; five failed logins trigger a 15-minute lockout. |
 | Account profile creation/retrieval | Implemented as authenticated callables; account-number allocation uses a Firestore transaction. |
 | Personal profile edits | Implemented through authenticated, App Check-enforced Admin SDK callables with server-side field validation. |
 | Transaction PIN | Server-side scrypt verification with a 15-minute lock after five failed attempts; successful legacy SHA-256 verification upgrades the hash. Preview PIN data remains local. |
@@ -502,7 +507,7 @@ that no payment will be made.
 | Client Firestore access | Denied by rules; no app-side Firestore reads/writes. |
 | App Check | Configured for Android; callable enforcement is skipped in emulator mode. |
 | Payment setup status | Callable reports mock wallet fulfilment only in the emulator; in production, the mock adapter is refused and payment collection remains unconfigured. |
-| Airtime, data, electricity and TV | Server purchase callables use active catalog prices; the mock adapter is emulator-only and real fulfilment requires a configured live adapter. |
+| Airtime, data, electricity and TV | Airtime supports server-validated custom amounts from ₦100 to ₦100,000; data and bill purchases use active catalog prices. The mock adapter is emulator-only and real fulfilment requires a configured live adapter. |
 | Admin data pricing and special accounts | Flutter web portal and admin-claim-protected backend callables support regular/shared-special data prices and special-account controls with audit records; Firebase Web/App Check production configuration is deployment-specific. |
 | Wallet and ledger | Callable reads, integer-kobo wallet mutations, append-only ledger entries, server-side PIN checks, and transaction limits are implemented. |
 | Transactions | Internal transfers are callable atomic ledger movements. Airtime/data/bill purchases remain emulator-mock-only; provider failures refund once and unresolved requests are reconciled. |

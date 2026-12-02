@@ -79,6 +79,8 @@ class TransactionItem {
     this.incoming = false,
     this.reference,
     this.failureReason,
+    this.providerToken,
+    this.providerUnits,
     this.isPreview = true,
   });
 
@@ -91,6 +93,8 @@ class TransactionItem {
   final bool incoming;
   final String? reference;
   final String? failureReason;
+  final String? providerToken;
+  final String? providerUnits;
   final bool isPreview;
 }
 

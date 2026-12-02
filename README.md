@@ -61,12 +61,13 @@ native speakers before production.
 ## Customer sign-in
 
 Customers verify their phone by SMS when creating an account and immediately
-set a password. Returning customers sign in with phone number and password;
+set a 6-digit sign-in PIN. Returning customers sign in with phone number and PIN;
 Firebase keeps their session on the device so reopening the app does not send
-an SMS. If a customer forgets the password, they can choose **Verify by SMS**
-and reset it after proving they control the phone number. Passwords are stored
-as salted hashes by Cloud Functions, not as plaintext or in the client. Five
-incorrect password attempts lock sign-in for 15 minutes.
+an SMS. If a customer forgets the PIN, they can choose **Verify by SMS**
+and reset the PIN after proving they control the phone number. Existing
+passwords remain accepted for compatibility until reset. PINs and passwords
+are stored as salted hashes by Cloud Functions, not as plaintext or in the
+client. Five incorrect attempts lock sign-in for 15 minutes.
 
 ## Local Firebase emulator development
 
@@ -140,6 +141,9 @@ builds. SMS codes are simulated by the Auth emulator and printed in its
 terminal/UI; they are not delivered to a real phone. Use `adb reverse` for an
 Android Studio emulator too, replacing the device ID with its ID from
 `flutter devices`.
+Push-token registration requires a real Firebase project and is disabled in
+emulator mode; notification preferences can still be tested against the
+Functions emulator.
 
 ### Test profile photo storage
 
@@ -173,6 +177,9 @@ transfers fail with a clear "Service not available yet" response until real
 fulfilment is configured.
 Test funding is DEV ONLY, works only in the Functions emulator, and credits a
 fixed ₦1,000 per call.
+Airtime accepts a typed amount from ₦100 to ₦100,000; the server validates and
+charges that exact amount. Data and bill plans continue to use their active
+catalog prices.
 
 Run the callable integration tests while Auth, Firestore, and Functions
 emulators are running:
@@ -189,6 +196,90 @@ pending transactions, transfer double-entry, self-transfer rejection, and
 concurrent purchase balance protection. It also verifies support report
 storage, authentication-derived ownership, input validation, and the hourly
 submission limit. It refuses non-loopback emulator hosts.
+
+## VTpass provider setup
+
+The server can use VTpass for airtime, data, electricity, and TV. Start with a
+VTpass **sandbox** account and credentials. VTpass's integration guide says
+live access is provisioned after sandbox testing. Use `WALLET_PROVIDER=vtpass`
+in the Functions deployment environment, and choose `VTPASS_BASE_URL` when
+deploying:
+
+| Environment | `VTPASS_BASE_URL` |
+| --- | --- |
+| Sandbox | `https://sandbox.vtpass.com/api` |
+| Live | `https://vtpass.com/api` |
+
+Set all credentials as Firebase Functions secrets; do not put their values in
+source code or logs:
+
+```powershell
+firebase functions:secrets:set VTPASS_API_KEY --project <PROJECT_ID>
+firebase functions:secrets:set VTPASS_SECRET_KEY --project <PROJECT_ID>
+firebase functions:secrets:set VTPASS_PUBLIC_KEY --project <PROJECT_ID>
+firebase functions:secrets:set PAYSTACK_SECRET_KEY --project <PROJECT_ID>
+firebase functions:secrets:set PAYSTACK_WEBHOOK_SIGNING_SECRET --project <PROJECT_ID>
+```
+
+The `api-key` and `secret-key` headers authenticate POST requests. GET
+variation requests use `api-key` and `public-key`. Select **all** or **API
+keys** under API Authentication in the VTpass account. Keep sandbox and live
+credentials separate. Production transactions stay disabled until live VTpass
+credentials, the live API base URL, and both Paystack secrets are configured.
+Paystack wallet funding is the production wallet-funding route; the client
+never credits a balance.
+
+The VTpass-to-catalog mapping is fixed in the Functions provider. The catalog
+`network` values must match the left column:
+
+| Our service | Catalog network | VTpass `serviceID` | Purchase biller/variation fields |
+| --- | --- | --- | --- |
+| airtime | `mtn` | `mtn` | `phone`, `amount` |
+| airtime | `airtel` | `airtel` | `phone`, `amount` |
+| airtime | `glo` | `glo` | `phone`, `amount` |
+| airtime | `9mobile` | `etisalat` | `phone`, `amount` |
+| data | `mtn` | `mtn-data` | `billersCode=phone`, `variation_code=planCode` |
+| data | `airtel` | `airtel-data` | `billersCode=phone`, `variation_code=planCode` |
+| data | `glo` | `glo-data` | `billersCode=phone`, `variation_code=planCode` |
+| data | `9mobile` | `etisalat-data` | `billersCode=phone`, `variation_code=planCode` |
+| electricity | `eko` | `eko-electric` | `billersCode=meterNumber`, `variation_code=meterType` |
+| electricity | `ikeja` | `ikeja-electric` | `billersCode=meterNumber`, `variation_code=meterType` |
+| electricity | `abuja` | `abuja-electric` | `billersCode=meterNumber`, `variation_code=meterType` |
+| tv | `dstv` | `dstv` | `billersCode=smartcardNumber`, `variation_code=planCode` |
+| tv | `gotv` | `gotv` | `billersCode=smartcardNumber`, `variation_code=planCode` |
+| tv | `startimes` | `startimes` | `billersCode=smartcardNumber`, `variation_code=planCode` |
+
+For data and TV, `planCode` must be the exact `variation_code` returned by
+VTpass's `service-variations` endpoint; keep catalog prices aligned with those
+variations. VTpass's electricity documentation specifies `prepaid` or
+`postpaid` as the electricity `variation_code`, so the verified meter type is
+used there instead of the catalog plan code. Airtime has no variation code.
+Unknown provider/network mappings are rejected before the wallet is debited.
+Electricity and TV payments require the signed-in user's verified profile
+phone because VTpass requires a `phone` field. Meter and smartcard purchases
+must pass the corresponding server verification callable before PIN entry.
+
+For sandbox testing, VTpass documents these scenarios:
+
+| Product | Success value | Verification value |
+| --- | --- | --- |
+| Airtime and data | `08011111111` | Not applicable |
+| Prepaid electricity | `1111111111111` | `1111111111111` |
+| Postpaid electricity | `1010101010101` | `1010101010101` |
+| DStv, GOtv, and StarTimes | `1212121212` | `1212121212` |
+
+The documented transaction scenario values are `201000000000` (pending),
+`500000000000` (unexpected response), `400000000000` (no response), and
+`300000000000` (timeout); other test biller values simulate failure. Test
+timeouts and all unclear responses as pending, then requery with the original
+request ID. The server creates that ID once, stores it on the transaction, and
+reuses it for pay and requery. Only code `000` with transaction status
+`delivered` is successful. Unknown or ambiguous results do not trigger refunds.
+
+VTpass response code `027` means the request IP is not whitelisted. Ask VTpass
+support whether sandbox and live require a whitelisted outbound IP, and, if so,
+what stable egress IP they need. Do not assume a Cloud Functions outbound IP
+is static.
 
 ## Production catalog seeding
 
@@ -294,13 +385,13 @@ rules.
 ## Requirements before live launch
 
 Cloud Functions are configured for Node.js 22 and the `us-central1` region.
-The mock service provider has no required secrets and `WALLET_PROVIDER` is
-optional (defaults to `mock`); SMTP secrets are required to enable production
-admin email OTP.
-airtime, data, electricity, and TV purchases are refused outside the emulator
-until a live provider adapter is implemented and configured. Internal
-HSK-DATA-to-HSK-DATA transfers use atomic ledger entries and do not depend on
-that provider, but they are not bank payouts. `FUNCTIONS_EMULATOR` is managed by Firebase. Never set `FUNCTIONS_EMULATOR`, `FIREBASE_DEBUG_MODE`, or
+The mock service provider has no required secrets and `WALLET_PROVIDER` defaults
+to `mock`; it is available only in the Functions emulator. Production airtime,
+data, electricity, and TV purchases require the VTpass live configuration above.
+Internal HSK-DATA-to-HSK-DATA transfers use atomic ledger entries and do not
+depend on VTpass, but they are not bank payouts. SMTP secrets are required to
+enable production admin email OTP. `FUNCTIONS_EMULATOR` is managed by Firebase.
+Never set `FUNCTIONS_EMULATOR`, `FIREBASE_DEBUG_MODE`, or
 `FIRESTORE_EMULATOR_HOST` in any `functions/.env*` file or deploy configuration.
 
 ### Paystack wallet funding

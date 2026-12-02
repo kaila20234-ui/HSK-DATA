@@ -38,7 +38,10 @@ export interface WalletTransactionRecord {
   feeKobo: number;
   details: Record<string, unknown>;
   idempotencyKey: string;
+  providerRequestId?: string | null;
   providerReference: string | null;
+  providerToken?: string | null;
+  providerUnits?: string | null;
   failureReason: string | null;
   createdAt: unknown;
   updatedAt: unknown;

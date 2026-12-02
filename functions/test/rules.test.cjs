@@ -7,7 +7,13 @@ const {
   assertSucceeds,
   initializeTestEnvironment,
 } = require("@firebase/rules-unit-testing");
-const { doc, getDoc, setDoc } = require("firebase/firestore");
+const {
+  deleteDoc,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+} = require("firebase/firestore");
 const {
   deleteObject,
   getMetadata,
@@ -48,6 +54,45 @@ test("Firestore denies client reads and writes", { skip: !emulatorsConfigured },
   await assertFails(setDoc(doc(firestore, "users/customer-a"), { name: "A" }));
 });
 
+test("Firestore denies client access to balances, transactions, roles, and PIN data", {
+  skip: !emulatorsConfigured,
+}, async () => {
+  const environment = await environmentPromise;
+  const firestore = environment.authenticatedContext("customer-a").firestore();
+  const protectedDocuments = [
+    ["wallets/customer-a", { uid: "customer-a", balanceKobo: 100000 }],
+    ["transactions/transaction-a", { uid: "customer-a", amountKobo: 10000 }],
+    ["roles/customer-a", { uid: "customer-a", role: "admin" }],
+    ["users/customer-a", {
+      uid: "customer-a",
+      transactionPin: { salt: "test", hash: "test" },
+    }],
+    ["customerCredentials/customer-a", {
+      uid: "customer-a",
+      passwordHash: "test",
+    }],
+  ];
+
+  for (const [path, data] of protectedDocuments) {
+    const reference = doc(firestore, path);
+    await assertFails(setDoc(reference, data));
+  }
+
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminFirestore = context.firestore();
+    for (const [path, data] of protectedDocuments) {
+      await setDoc(doc(adminFirestore, path), data);
+    }
+  });
+
+  for (const [path] of protectedDocuments) {
+    const reference = doc(firestore, path);
+    await assertFails(getDoc(reference));
+    await assertFails(updateDoc(reference, { clientWrite: true }));
+    await assertFails(deleteDoc(reference));
+  }
+});
+
 test("Storage limits profile images to their authenticated owner", { skip: !emulatorsConfigured }, async () => {
   const environment = await environmentPromise;
   const ownerStorage = environment.authenticatedContext("customer-a").storage();
@@ -57,6 +102,7 @@ test("Storage limits profile images to their authenticated owner", { skip: !emul
       contentType: "image/jpeg",
     }),
   );
+  await assertSucceeds(getMetadata(ownerImage));
 
   const otherStorage = environment.authenticatedContext("customer-b").storage();
   await assertFails(
@@ -70,6 +116,32 @@ test("Storage limits profile images to their authenticated owner", { skip: !emul
     ),
   );
   await assertSucceeds(deleteObject(ownerImage));
+});
+
+test("Storage denies unauthenticated and non-avatar access", {
+  skip: !emulatorsConfigured,
+}, async () => {
+  const environment = await environmentPromise;
+  const ownerStorage = environment.authenticatedContext("customer-a").storage();
+  const otherObject = ref(ownerStorage, "users/customer-a/profile/other");
+  await assertFails(getMetadata(otherObject));
+  await assertFails(
+    uploadBytes(otherObject, new Uint8Array([1]), {
+      contentType: "image/jpeg",
+    }),
+  );
+
+  const unauthenticatedStorage = environment.unauthenticatedContext().storage();
+  const ownerImage = ref(
+    unauthenticatedStorage,
+    "users/customer-a/profile/avatar",
+  );
+  await assertFails(getMetadata(ownerImage));
+  await assertFails(
+    uploadBytes(ownerImage, new Uint8Array([1]), {
+      contentType: "image/jpeg",
+    }),
+  );
 });
 
 test("Storage rejects oversized and non-image profile uploads", { skip: !emulatorsConfigured }, async () => {

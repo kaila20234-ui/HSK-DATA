@@ -28,6 +28,8 @@ class _PurchaseRepository implements PurchaseRepository {
   final firstResult = Completer<PurchaseResult>();
   final attempts = <String>[];
   String nextStatus = 'pending';
+  int meterVerificationCalls = 0;
+  int smartcardVerificationCalls = 0;
 
   @override
   Future<PurchaseResult> createPurchase({
@@ -65,9 +67,63 @@ class _PurchaseRepository implements PurchaseRepository {
   Future<RecipientLookupResult> lookupRecipient(String accountNumber) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<BillerVerificationResult> verifyMeter({
+    required String provider,
+    required String meterNumber,
+    required String meterType,
+  }) async {
+    meterVerificationCalls += 1;
+    return const BillerVerificationResult(maskedName: 'T**** M****');
+  }
+
+  @override
+  Future<BillerVerificationResult> verifySmartcard({
+    required String provider,
+    required String smartcardNumber,
+  }) async {
+    smartcardVerificationCalls += 1;
+    return const BillerVerificationResult(maskedName: 'T**** M****');
+  }
 }
 
 void main() {
+  testWidgets('electricity purchase verifies the meter before PIN or payment', (
+    tester,
+  ) async {
+    final repository = _PurchaseRepository();
+    final attempt = PurchaseAttempt(
+      service: 'electricity',
+      details: const {
+        'provider': 'ikeja',
+        'meterNumber': '1111111111111',
+        'meterType': 'Prepaid',
+      },
+      displayAmountKobo: 250000,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PurchaseFlowScreen(
+          attempt: attempt,
+          repository: repository,
+          pinRepository: _PinRepository(),
+          isTransfer: false,
+          onCompleted: () async {},
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Continue to PIN'));
+    await tester.pumpAndSettle();
+
+    expect(repository.meterVerificationCalls, 1);
+    expect(repository.attempts, isEmpty);
+    expect(find.text('Verified customer'), findsOneWidget);
+    expect(find.text('T**** M****'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'purchase displays pending state and reuses idempotency key on retry',
     (tester) async {
@@ -211,11 +267,15 @@ void main() {
         amountKobo: 25000,
         reference: 'mock-success-1',
         createdAt: DateTime.utc(2026, 10, 23),
+        providerToken: '1234-5678-90',
+        providerUnits: '13.3 kWh',
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Transaction successful'), findsOneWidget);
     expect(find.text('mock-success-1'), findsOneWidget);
+    expect(find.text('1234-5678-90'), findsOneWidget);
+    expect(find.text('13.3 kWh'), findsOneWidget);
     expect(find.text('₦250.00'), findsOneWidget);
     expect(find.text('success'), findsOneWidget);
     expect(tester.takeException(), isNull);

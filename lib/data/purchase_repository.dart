@@ -29,6 +29,8 @@ class PurchaseResult {
     required this.reference,
     required this.createdAt,
     this.failureReason,
+    this.providerToken,
+    this.providerUnits,
   });
 
   final String transactionId;
@@ -37,6 +39,8 @@ class PurchaseResult {
   final String reference;
   final DateTime createdAt;
   final String? failureReason;
+  final String? providerToken;
+  final String? providerUnits;
 
   factory PurchaseResult.fromCallableData(Object? value) {
     if (value is Map && value['transaction'] is Map) {
@@ -76,7 +80,24 @@ class PurchaseResult {
       reference: reference,
       createdAt: createdAt,
       failureReason: _optionalString(value['failureReason']),
+      providerToken: _optionalString(value['providerToken']),
+      providerUnits: _optionalString(value['providerUnits']),
     );
+  }
+}
+
+class BillerVerificationResult {
+  const BillerVerificationResult({required this.maskedName});
+
+  final String maskedName;
+
+  factory BillerVerificationResult.fromCallableData(Object? value) {
+    if (value is! Map ||
+        value['maskedName'] is! String ||
+        (value['maskedName'] as String).trim().isEmpty) {
+      throw StateError('Biller verification returned an invalid response.');
+    }
+    return BillerVerificationResult(maskedName: value['maskedName'] as String);
   }
 }
 
@@ -105,6 +126,17 @@ abstract interface class PurchaseRepository {
 
   Future<RecipientLookupResult> lookupRecipient(String accountNumber);
 
+  Future<BillerVerificationResult> verifyMeter({
+    required String provider,
+    required String meterNumber,
+    required String meterType,
+  });
+
+  Future<BillerVerificationResult> verifySmartcard({
+    required String provider,
+    required String smartcardNumber,
+  });
+
   Future<PurchaseResult> createTransfer({
     required PurchaseAttempt attempt,
     required String pin,
@@ -128,6 +160,8 @@ class FirebasePurchaseRepository implements PurchaseRepository {
     final result = await _callables.httpsCallable('createPurchase').call({
       'service': attempt.service,
       'details': attempt.details,
+      if (attempt.service == 'airtime' && attempt.displayAmountKobo != null)
+        'amountKobo': attempt.displayAmountKobo,
       'idempotencyKey': attempt.idempotencyKey,
       'pin': pin,
     });
@@ -140,6 +174,32 @@ class FirebasePurchaseRepository implements PurchaseRepository {
       'accountNumber': accountNumber,
     });
     return RecipientLookupResult.fromCallableData(result.data);
+  }
+
+  @override
+  Future<BillerVerificationResult> verifyMeter({
+    required String provider,
+    required String meterNumber,
+    required String meterType,
+  }) async {
+    final result = await _callables.httpsCallable('verifyMeter').call({
+      'provider': provider,
+      'meterNumber': meterNumber,
+      'meterType': meterType,
+    });
+    return BillerVerificationResult.fromCallableData(result.data);
+  }
+
+  @override
+  Future<BillerVerificationResult> verifySmartcard({
+    required String provider,
+    required String smartcardNumber,
+  }) async {
+    final result = await _callables.httpsCallable('verifySmartcard').call({
+      'provider': provider,
+      'smartcardNumber': smartcardNumber,
+    });
+    return BillerVerificationResult.fromCallableData(result.data);
   }
 
   @override

@@ -19,6 +19,9 @@ int? _nairaTextToKobo(String? value) {
   return amountKobo <= 9007199254740991 ? amountKobo : null;
 }
 
+const _minimumAirtimeAmountKobo = 10000;
+const _maximumAirtimeAmountKobo = 10000000;
+
 class _Service {
   const _Service({
     required this.name,
@@ -437,7 +440,6 @@ class _ServiceSheetState extends State<_ServiceSheet> {
   String _provider = 'Choose provider';
   String _televisionPlan = 'Choose plan';
   _DataPlan? _selectedPlan;
-  CatalogItem? _selectedAirtimeItem;
   CatalogItem? _selectedBillPlan;
   String? _recipientName;
   bool _lookingUpRecipient = false;
@@ -485,20 +487,14 @@ class _ServiceSheetState extends State<_ServiceSheet> {
 
   bool get _requiresCatalogSelection =>
       !widget.isPreview &&
-      const {
-        'Airtime',
-        'Data',
-        'Electricity',
-        'TV',
-      }.contains(widget.service.name);
+      const {'Data', 'Electricity', 'TV'}.contains(widget.service.name);
 
   bool get _usesCatalogPrice =>
       widget.service.name == 'Data' ||
       (!widget.isPreview &&
-          const {'Airtime', 'Electricity', 'TV'}.contains(widget.service.name));
+          const {'Electricity', 'TV'}.contains(widget.service.name));
 
   CatalogItem? get _selectedCatalogItem {
-    if (widget.service.name == 'Airtime') return _selectedAirtimeItem;
     if (widget.service.name == 'Data') {
       final itemId = _selectedPlan?.catalogItemId;
       if (itemId == null) return null;
@@ -917,10 +913,16 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                       decimal: true,
                     ),
                     textInputAction: TextInputAction.done,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       hintText: '0.00',
                       prefixText: '₦  ',
+                      helperText: widget.service.name == 'Airtime'
+                          ? 'Airtime minimum: ₦100'
+                          : null,
                     ),
+                    onChanged: widget.service.name == 'Airtime'
+                        ? (_) => setState(() {})
+                        : null,
                     validator: (value) {
                       if (_requiresCatalogSelection &&
                           _selectedCatalogItem == null) {
@@ -930,10 +932,19 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                       if (amountKobo == null || amountKobo <= 0) {
                         return 'Enter an amount greater than ₦0.';
                       }
+                      if (widget.service.name == 'Airtime' &&
+                          amountKobo < _minimumAirtimeAmountKobo) {
+                        return 'Airtime amount must be at least ₦100.';
+                      }
+                      if (widget.service.name == 'Airtime' &&
+                          amountKobo > _maximumAirtimeAmountKobo) {
+                        return 'Airtime amount cannot exceed ₦100,000.';
+                      }
                       return null;
                     },
                   ),
-                  if (!_requiresCatalogSelection) ...[
+                  if (!_requiresCatalogSelection &&
+                      widget.service.name != 'Airtime') ...[
                     const SizedBox(height: AppSpacing.x3),
                     _amountQuickPicks(),
                   ],
@@ -1035,7 +1046,6 @@ class _ServiceSheetState extends State<_ServiceSheet> {
               showCheckmark: false,
               onSelected: (_) => setState(() {
                 _network = network;
-                _selectedAirtimeItem = null;
                 _amountController.clear();
               }),
             ),
@@ -1121,14 +1131,6 @@ class _ServiceSheetState extends State<_ServiceSheet> {
                       _amountController.selection = TextSelection.collapsed(
                         offset: _amountController.text.length,
                       );
-                      if (airtimeOptions) {
-                        for (final item in catalogItems) {
-                          if (item.priceKobo == amountKobo) {
-                            _selectedAirtimeItem = item;
-                            break;
-                          }
-                        }
-                      }
                     });
                   },
                 ),
@@ -1201,10 +1203,6 @@ class _ServiceSheetState extends State<_ServiceSheet> {
           if (_selectedPlan!.catalogItemId != null) {
             details['catalogItemId'] = _selectedPlan!.catalogItemId!;
           }
-        }
-        if (_selectedAirtimeItem != null) {
-          details['planCode'] = _selectedAirtimeItem!.planCode;
-          details['catalogItemId'] = _selectedAirtimeItem!.id;
         }
       case _ServiceFormType.comingSoon:
         return;

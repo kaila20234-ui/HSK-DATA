@@ -4,8 +4,8 @@ typedef _ProvisionedAccount = ({
   String accountNumber,
   String phoneNumber,
   bool isNewAccount,
-  bool hasPassword,
-  bool passwordRecoverySession,
+  bool hasSignInPin,
+  bool pinRecoverySession,
 });
 
 class _AccountProvisioningScreen extends StatefulWidget {
@@ -22,7 +22,7 @@ class _AccountProvisioningScreenState
     extends State<_AccountProvisioningScreen> {
   late Future<_ProvisionedAccount> _profile = _createOrLoadProfile();
   bool _welcomeContinued = false;
-  bool _passwordSetupCompleted = false;
+  bool _pinSetupCompleted = false;
 
   Future<_ProvisionedAccount> _createOrLoadProfile() async {
     final response = await FirebaseFunctions.instance
@@ -39,12 +39,12 @@ class _AccountProvisioningScreenState
 
     final isDevEmulatorAccount =
         useFirebaseEmulators && widget.user.phoneNumber == null;
-    final passwordStatus = await FirebaseFunctions.instance
+    final pinStatus = await FirebaseFunctions.instance
         .httpsCallable('customerPasswordStatus')
         .call<Map<String, dynamic>>();
-    final hasPassword = passwordStatus.data['hasPassword'];
-    if (hasPassword is! bool) {
-      throw StateError('The password service returned an invalid status.');
+    final hasSignInPin = pinStatus.data['hasPassword'];
+    if (hasSignInPin is! bool) {
+      throw StateError('The sign-in PIN service returned an invalid status.');
     }
 
     final token = await widget.user.getIdTokenResult();
@@ -56,9 +56,8 @@ class _AccountProvisioningScreenState
       accountNumber: accountNumber,
       phoneNumber: phoneNumber,
       isNewAccount: isNewAccount,
-      hasPassword: hasPassword || isDevEmulatorAccount,
-      passwordRecoverySession:
-          signInProvider == 'phone' && !isDevEmulatorAccount,
+      hasSignInPin: hasSignInPin || isDevEmulatorAccount,
+      pinRecoverySession: signInProvider == 'phone' && !isDevEmulatorAccount,
     );
   }
 
@@ -87,13 +86,11 @@ class _AccountProvisioningScreenState
         final isDevEmulatorAccount =
             useFirebaseEmulators && widget.user.phoneNumber == null;
         if (!isDevEmulatorAccount &&
-            (!profile.hasPassword ||
-                (profile.passwordRecoverySession &&
-                    !_passwordSetupCompleted))) {
-          return _CustomerPasswordSetupScreen(
-            isRecovery: profile.hasPassword,
-            onPasswordSaved: () =>
-                setState(() => _passwordSetupCompleted = true),
+            (!profile.hasSignInPin ||
+                (profile.pinRecoverySession && !_pinSetupCompleted))) {
+          return _CustomerPinSetupScreen(
+            isRecovery: profile.hasSignInPin,
+            onPinSaved: () => setState(() => _pinSetupCompleted = true),
           );
         }
         if (!profile.isNewAccount || _welcomeContinued) {
@@ -120,36 +117,35 @@ class _AccountProvisioningScreenState
   }
 }
 
-class _CustomerPasswordSetupScreen extends StatefulWidget {
-  const _CustomerPasswordSetupScreen({
+class _CustomerPinSetupScreen extends StatefulWidget {
+  const _CustomerPinSetupScreen({
     required this.isRecovery,
-    required this.onPasswordSaved,
+    required this.onPinSaved,
   });
 
   final bool isRecovery;
-  final VoidCallback onPasswordSaved;
+  final VoidCallback onPinSaved;
 
   @override
-  State<_CustomerPasswordSetupScreen> createState() =>
-      _CustomerPasswordSetupScreenState();
+  State<_CustomerPinSetupScreen> createState() =>
+      _CustomerPinSetupScreenState();
 }
 
-class _CustomerPasswordSetupScreenState
-    extends State<_CustomerPasswordSetupScreen> {
+class _CustomerPinSetupScreenState extends State<_CustomerPinSetupScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _passwordController = TextEditingController();
+  final _pinController = TextEditingController();
   final _confirmController = TextEditingController();
   bool _busy = false;
   String? _error;
 
   @override
   void dispose() {
-    _passwordController.dispose();
+    _pinController.dispose();
     _confirmController.dispose();
     super.dispose();
   }
 
-  Future<void> _savePassword() async {
+  Future<void> _savePin() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _busy = true;
@@ -158,19 +154,21 @@ class _CustomerPasswordSetupScreenState
     try {
       final response = await FirebaseFunctions.instance
           .httpsCallable('setCustomerPassword')
-          .call<Map<String, dynamic>>({'password': _passwordController.text});
+          .call<Map<String, dynamic>>({'pin': _pinController.text});
       final customToken = response.data['customToken'];
       if (customToken is! String || customToken.isEmpty) {
-        throw StateError('The password service returned an invalid session.');
+        throw StateError(
+          'The sign-in PIN service returned an invalid session.',
+        );
       }
       await FirebaseAuth.instance.signInWithCustomToken(customToken);
-      widget.onPasswordSaved();
+      widget.onPinSaved();
     } on FirebaseFunctionsException catch (error) {
       if (mounted) {
         setState(() => _error = error.message ?? error.code);
       }
     } catch (error) {
-      if (mounted) setState(() => _error = 'Could not save password: $error');
+      if (mounted) setState(() => _error = 'Could not save PIN: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -187,12 +185,14 @@ class _CustomerPasswordSetupScreenState
           const _BrandMark(assetPath: 'assets/2.png'),
           const SizedBox(height: AppSpacing.x8),
           Text(
-            widget.isRecovery ? 'Reset your password' : 'Create your password',
+            widget.isRecovery
+                ? 'Reset your sign-in PIN'
+                : 'Create your sign-in PIN',
             style: Theme.of(context).textTheme.displaySmall,
           ),
           const SizedBox(height: AppSpacing.x2),
           Text(
-            'Set a password for phone-number sign-in. You won’t need an SMS '
+            'Set a 6-digit PIN for phone-number sign-in. You won’t need an SMS '
             'code for ordinary sign-ins.',
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -200,23 +200,19 @@ class _CustomerPasswordSetupScreenState
           ),
           const SizedBox(height: AppSpacing.x6),
           TextFormField(
-            controller: _passwordController,
+            controller: _pinController,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 6,
             obscureText: true,
-            autofillHints: const [AutofillHints.newPassword],
             decoration: const InputDecoration(
-              labelText: 'Password',
-              helperText:
-                  'At least 10 characters, including a letter and number.',
+              labelText: '6-digit PIN',
+              helperText: 'Enter exactly 6 digits.',
               prefixIcon: Icon(Icons.lock_outline_rounded),
             ),
             validator: (value) {
-              if (value == null ||
-                  value.length < 10 ||
-                  value.length > 128 ||
-                  value.trim() != value ||
-                  !RegExp(r'[A-Za-z]').hasMatch(value) ||
-                  !RegExp(r'\d').hasMatch(value)) {
-                return 'Use 10–128 characters with at least one letter and number.';
+              if (value == null || !RegExp(r'^\d{6}$').hasMatch(value)) {
+                return 'Enter a 6-digit PIN.';
               }
               return null;
             },
@@ -224,22 +220,23 @@ class _CustomerPasswordSetupScreenState
           const SizedBox(height: AppSpacing.x3),
           TextFormField(
             controller: _confirmController,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 6,
             obscureText: true,
-            autofillHints: const [AutofillHints.newPassword],
             decoration: const InputDecoration(
-              labelText: 'Confirm password',
+              labelText: 'Confirm PIN',
               prefixIcon: Icon(Icons.lock_outline_rounded),
             ),
-            validator: (value) => value != _passwordController.text
-                ? 'Passwords do not match.'
-                : null,
+            validator: (value) =>
+                value != _pinController.text ? 'PINs do not match.' : null,
           ),
           if (_error != null) ...[
             const SizedBox(height: AppSpacing.x3),
             _authNotice(
               context: context,
               icon: Icons.error_outline_rounded,
-              title: 'Could not save password',
+              title: 'Could not save PIN',
               message: _error!,
               isError: true,
             ),
@@ -249,9 +246,9 @@ class _CustomerPasswordSetupScreenState
             width: double.infinity,
             child: AppButton(
               staggerIndex: 0,
-              onPressed: _busy ? null : _savePassword,
+              onPressed: _busy ? null : _savePin,
               isLoading: _busy,
-              label: widget.isRecovery ? 'Save new password' : 'Set password',
+              label: widget.isRecovery ? 'Save new PIN' : 'Set PIN',
             ),
           ),
           Center(

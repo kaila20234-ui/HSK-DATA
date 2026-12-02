@@ -56,6 +56,7 @@ part 'screens/profile/preferences.dart';
 part 'data/profile_repository.dart';
 part 'data/wallet_repository.dart';
 part 'data/purchase_repository.dart';
+part 'data/wallet_funding_repository.dart';
 part 'data/settings_store.dart';
 part 'data/security_repository.dart';
 part 'data/push_notification_repository.dart';
@@ -63,6 +64,7 @@ part 'data/support_config.dart';
 part 'data/support_repository.dart';
 part 'screens/service_forms.dart';
 part 'screens/purchase_flow.dart';
+part 'screens/add_money.dart';
 
 const skipAuthForDev = bool.fromEnvironment(
   'SKIP_AUTH_FOR_DEV',
@@ -83,28 +85,82 @@ Future<void> main() async {
   );
   if (!skipAuthForDev &&
       (DefaultFirebaseOptions.isConfigured || useFirebaseEmulators)) {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    if (kDebugMode && useFirebaseEmulators) {
-      await FirebaseAuth.instance.useAuthEmulator(firebaseEmulatorHost, 9099);
-      FirebaseFirestore.instance.useFirestoreEmulator(
-        firebaseEmulatorHost,
-        8080,
+    try {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
       );
-      FirebaseFunctions.instance.useFunctionsEmulator(
-        firebaseEmulatorHost,
-        5001,
-      );
-      FirebaseStorage.instance.useStorageEmulator(firebaseEmulatorHost, 9199);
-    } else {
-      await FirebaseAppCheck.instance.activate(
-        providerAndroid: androidAppCheckProvider(isDebugBuild: kDebugMode),
+      if (kDebugMode && useFirebaseEmulators) {
+        await FirebaseAuth.instance.useAuthEmulator(firebaseEmulatorHost, 9099);
+        FirebaseFirestore.instance.useFirestoreEmulator(
+          firebaseEmulatorHost,
+          8080,
+        );
+        FirebaseFunctions.instance.useFunctionsEmulator(
+          firebaseEmulatorHost,
+          5001,
+        );
+        FirebaseStorage.instance.useStorageEmulator(firebaseEmulatorHost, 9199);
+      } else {
+        await FirebaseAppCheck.instance.activate(
+          providerAndroid: androidAppCheckProvider(isDebugBuild: kDebugMode),
+        );
+      }
+      firebaseReady = true;
+    } catch (error, stackTrace) {
+      if (!kReleaseMode) rethrow;
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'startup',
+          context: ErrorDescription('while initializing Firebase'),
+        ),
       );
     }
-    firebaseReady = true;
+  }
+  if (kReleaseMode && !firebaseReady) {
+    runApp(const _FirebaseStartupErrorApp());
+    return;
   }
   runApp(
     HskDataApp(firebaseReady: firebaseReady, skipAuthForDev: skipAuthForDev),
   );
+}
+
+class _FirebaseStartupErrorApp extends StatelessWidget {
+  const _FirebaseStartupErrorApp();
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'HSK-DATA',
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline_rounded, size: 48),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Unable to start HSK-DATA',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Secure services are unavailable right now. Please try again later.',
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

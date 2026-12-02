@@ -9,6 +9,7 @@ class HskDataShell extends StatefulWidget {
     this.profileController,
     this.walletController,
     this.purchaseRepository,
+    this.walletFundingRepository,
     this.profilePhotoController,
   });
 
@@ -18,6 +19,7 @@ class HskDataShell extends StatefulWidget {
   final ProfileController? profileController;
   final WalletController? walletController;
   final PurchaseRepository? purchaseRepository;
+  final WalletFundingRepository? walletFundingRepository;
   final ProfilePhotoController? profilePhotoController;
 
   @override
@@ -34,6 +36,8 @@ class _HskDataShellState extends State<HskDataShell>
   late final bool _ownsWalletController;
   @override
   late final PurchaseRepository _purchaseRepository;
+  @override
+  late final WalletFundingRepository _walletFundingRepository;
   @override
   late final ProfilePhotoController _profilePhotoController;
   late final bool _ownsProfilePhotoController;
@@ -81,6 +85,8 @@ class _HskDataShellState extends State<HskDataShell>
     _walletController.addListener(_handleWalletChanged);
     _purchaseRepository =
         widget.purchaseRepository ?? FirebasePurchaseRepository();
+    _walletFundingRepository =
+        widget.walletFundingRepository ?? FirebaseWalletFundingRepository();
     if (!widget.isPreview) {
       unawaited(_walletController.load());
     }

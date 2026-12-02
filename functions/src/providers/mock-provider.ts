@@ -5,6 +5,8 @@ import type {
 } from "./provider-adapter.js";
 
 export class MockProvider implements ProviderAdapter {
+  validatePurchaseRequest(): void {}
+
   async purchaseAirtime(request: ProviderRequest): Promise<ProviderResult> {
     return this.process(request);
   }
@@ -19,6 +21,14 @@ export class MockProvider implements ProviderAdapter {
 
   async checkStatus(request: ProviderRequest): Promise<ProviderResult> {
     return this.process(request);
+  }
+
+  async verifyMeter(): Promise<string | null> {
+    return "Emulator Meter Customer";
+  }
+
+  async verifySmartcard(): Promise<string | null> {
+    return "Emulator TV Customer";
   }
 
   private process(request: ProviderRequest): ProviderResult {

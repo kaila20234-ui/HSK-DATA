@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -58,6 +60,13 @@ class _MemoryPinRepository implements PinRepository {
 
   @override
   Future<bool> verifyPin(String pin) async => storedPin == pin;
+}
+
+class _CompletingPinRepository extends _MemoryPinRepository {
+  final Completer<bool> result = Completer<bool>();
+
+  @override
+  Future<bool> verifyPin(String pin) => result.future;
 }
 
 class _MemorySupportRepository implements SupportRepository {
@@ -451,6 +460,80 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('unlock lifecycle does not trigger a second lock', (
+    tester,
+  ) async {
+    final settings = SettingsStore(inMemory: true);
+    await settings.clearAll();
+    await settings.writeBiometricEnabled(true);
+    await settings.writeLockTimeoutMinutes(0);
+    final pins = _CompletingPinRepository()..storedPin = '1234';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppLockGate(
+          settingsStore: settings,
+          pinRepository: pins,
+          localAuthentication: _UnavailableLocalAuthentication(),
+          child: const Scaffold(body: Text('Private account content')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('HSK-DATA is locked'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '1234');
+    await tester.tap(find.text('Unlock with PIN'));
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    pins.result.complete(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Private account content'), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Private account content'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'sign out clears biometric lock when the account PIN is missing',
+    (tester) async {
+      final settings = SettingsStore(inMemory: true);
+      await settings.clearAll();
+      await settings.writeBiometricEnabled(true);
+      var signOutCalled = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppLockGate(
+            settingsStore: settings,
+            pinRepository: _MemoryPinRepository(),
+            localAuthentication: _UnavailableLocalAuthentication(),
+            onSignOut: () async => signOutCalled = true,
+            child: const Scaffold(body: Text('Private account content')),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('HSK-DATA is locked'), findsOneWidget);
+      expect(find.text('Sign out and reset app lock'), findsOneWidget);
+      await tester.tap(find.text('Sign out and reset app lock'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(await settings.readBiometricEnabled(), isFalse);
+      expect(signOutCalled, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('notification preferences persist in preview memory', (
     tester,
   ) async {
@@ -486,6 +569,33 @@ void main() {
     expect(switches.elementAt(1).value, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'emulator explains that device push registration is unavailable',
+    (tester) async {
+      final store = SettingsStore(inMemory: true);
+      await store.clearAll();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotificationsScreen(settingsStore: store, useEmulators: true),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await tester.tap(find.text('Enable notifications on this device'));
+      await tester.pump();
+
+      expect(
+        find.text(
+          'Push notifications require a real Firebase project. '
+          'You can still test notification preferences in emulator mode.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('language selector changes and persists app locale', (
     tester,

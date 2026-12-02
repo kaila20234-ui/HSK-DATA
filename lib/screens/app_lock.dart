@@ -6,6 +6,7 @@ class AppLockGate extends StatefulWidget {
     this.settingsStore,
     this.pinRepository,
     this.localAuthentication,
+    this.onSignOut,
     super.key,
   });
 
@@ -13,6 +14,7 @@ class AppLockGate extends StatefulWidget {
   final SettingsStore? settingsStore;
   final PinRepository? pinRepository;
   final LocalAuthentication? localAuthentication;
+  final Future<void> Function()? onSignOut;
 
   @override
   State<AppLockGate> createState() => _AppLockGateState();
@@ -93,10 +95,15 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      if (_locked || _authenticating) return;
       _backgroundedAt ??= DateTime.now();
       return;
     }
     if (state != AppLifecycleState.resumed || !_initialized) return;
+    if (_locked || _authenticating) {
+      _backgroundedAt = null;
+      return;
+    }
     unawaited(_handleResume());
   }
 
@@ -202,7 +209,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
         setState(() {
           _errorMessage = _hasPin
               ? 'Biometric unlock is unavailable. Enter your transaction PIN.'
-              : 'Biometric unlock is unavailable. Sign out and contact support.';
+              : 'Biometric unlock is unavailable. Sign out to reset app lock, then set a transaction PIN.';
         });
         return;
       }
@@ -229,7 +236,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
               error.description ??
               (_hasPin
                   ? 'Biometric unlock is unavailable. Enter your PIN instead.'
-                  : 'Biometric unlock is unavailable. Sign out and contact support.');
+                  : 'Biometric unlock is unavailable. Sign out to reset app lock, then set a transaction PIN.');
         });
       }
     } on PlatformException catch (error) {
@@ -239,7 +246,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
               error.message ??
               (_hasPin
                   ? 'Biometric unlock failed. Enter your PIN.'
-                  : 'Biometric unlock failed. Sign out and contact support.');
+                  : 'Biometric unlock failed. Sign out to reset app lock, then set a transaction PIN.');
         });
       }
     } on MissingPluginException {
@@ -247,7 +254,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
         setState(() {
           _errorMessage = _hasPin
               ? 'Biometric unlock is unavailable. Enter your PIN.'
-              : 'Biometric unlock is unavailable. Sign out and contact support.';
+              : 'Biometric unlock is unavailable. Sign out to reset app lock, then set a transaction PIN.';
         });
       }
     } finally {
@@ -322,6 +329,54 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _signOutFromLock() async {
+    setState(() {
+      _authenticating = true;
+      _errorMessage = null;
+    });
+    try {
+      await _settingsStore.writeBiometricEnabled(false);
+      if (!mounted) return;
+      setState(() => _biometricEnabled = false);
+      await (widget.onSignOut ?? signOutWithNotificationCleanup)();
+    } on FirebaseAuthException catch (error) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = error.message ?? 'Could not sign out.';
+        });
+      }
+    } on PlatformException catch (error, stackTrace) {
+      if (mounted) {
+        setState(() {
+          _errorMessage =
+              error.message ?? 'Could not reset app lock before signing out.';
+        });
+      }
+      _reportSecurityError(
+        error,
+        stackTrace,
+        'resetting app lock before sign out',
+      );
+    } on MissingPluginException catch (error, stackTrace) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'App settings are unavailable. Could not sign out.';
+        });
+      }
+      _reportSecurityError(
+        error,
+        stackTrace,
+        'resetting app lock before sign out',
+      );
+    } on StateError catch (error) {
+      if (mounted) {
+        setState(() => _errorMessage = error.message);
+      }
+    } finally {
+      if (mounted) setState(() => _authenticating = false);
+    }
+  }
+
   void _retrySecurityCheck() {
     setState(() {
       _initialized = false;
@@ -356,6 +411,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
             errorMessage: _errorMessage,
             onUnlock: _verifyPin,
             onBiometrics: _authenticateWithBiometrics,
+            onSignOut: _signOutFromLock,
             onRetrySecurityCheck: _retrySecurityCheck,
             hasPin: _hasPin,
           ),
@@ -372,6 +428,7 @@ class _AppLockScreen extends StatelessWidget {
     required this.errorMessage,
     required this.onUnlock,
     required this.onBiometrics,
+    required this.onSignOut,
     required this.onRetrySecurityCheck,
     required this.hasPin,
   });
@@ -382,6 +439,7 @@ class _AppLockScreen extends StatelessWidget {
   final String? errorMessage;
   final VoidCallback onUnlock;
   final VoidCallback onBiometrics;
+  final VoidCallback onSignOut;
   final VoidCallback onRetrySecurityCheck;
   final bool hasPin;
 
@@ -414,7 +472,7 @@ class _AppLockScreen extends StatelessWidget {
                     Text(
                       hasPin
                           ? 'Unlock with biometrics or enter your transaction PIN.'
-                          : 'Unlock with biometrics. If unavailable, sign out and contact support.',
+                          : 'Unlock with biometrics. If unavailable, sign out to reset app lock.',
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: AppSpacing.x6),
@@ -469,10 +527,8 @@ class _AppLockScreen extends StatelessWidget {
                       )
                     else
                       FilledButton(
-                        onPressed: authenticating
-                            ? null
-                            : signOutWithNotificationCleanup,
-                        child: const Text('Sign out'),
+                        onPressed: authenticating ? null : onSignOut,
+                        child: const Text('Sign out and reset app lock'),
                       ),
                     if (biometricEnabled) ...[
                       const SizedBox(height: AppSpacing.x2),

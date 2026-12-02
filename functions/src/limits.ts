@@ -8,6 +8,10 @@ export const supportLimits = {
   maxReportsPerHour: 3,
 } as const;
 
+export const providerVerificationLimits = {
+  maxVerificationsPerHour: 20,
+} as const;
+
 export const walletFundingLimits = {
   minAmountKobo: 10_000,
   maxAmountKobo: 10_000_000,

@@ -30,14 +30,14 @@ const { idempotencyDocumentId } = require("../lib/transaction-idempotency.js");
 initializeApp({ projectId });
 const db = getFirestore();
 
-async function callable(name, token, data = {}) {
+async function callable(name, token, data = {}, ipAddress = "127.0.0.1") {
   const response = await fetch(
     `http://${functionsHost}/${projectId}/us-central1/${name}`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Forwarded-For": "127.0.0.1",
+        "X-Forwarded-For": ipAddress,
         "X-Firebase-AppCheck": emulatorAppCheckToken,
         Authorization: `Bearer ${token}`,
       },
@@ -421,6 +421,96 @@ test("emulator purchases are authoritative, idempotent, refundable, and transfer
     callable("deleteAccount", pendingUser.token),
     (error) => error.code === "FAILED_PRECONDITION",
   );
+
+  const customAirtimeUser = await createUser();
+  await callable("devCreditWallet", customAirtimeUser.token, {
+    amountKobo: 100000,
+  });
+  const customAirtimeDetails = {
+    network: "mtn",
+    phone: "08012345678",
+  };
+  await assert.rejects(
+    callable("createPurchase", customAirtimeUser.token, {
+      service: "airtime",
+      details: customAirtimeDetails,
+      amountKobo: 9999,
+      idempotencyKey: `airtime-under-minimum-${randomUUID()}`,
+      pin: "2468",
+    }),
+    (error) => error.code === "INVALID_ARGUMENT",
+  );
+  await assert.rejects(
+    callable("createPurchase", customAirtimeUser.token, {
+      service: "airtime",
+      details: { ...customAirtimeDetails, network: "unknown" },
+      amountKobo: 10000,
+      idempotencyKey: `airtime-invalid-network-${randomUUID()}`,
+      pin: "2468",
+    }),
+    (error) => error.code === "FAILED_PRECONDITION",
+  );
+  assert.equal(
+    (await callable("getWalletSummary", customAirtimeUser.token)).balanceKobo,
+    100000,
+  );
+  const minimumAirtimePurchase = await callable(
+    "createPurchase",
+    customAirtimeUser.token,
+    {
+      service: "airtime",
+      details: customAirtimeDetails,
+      amountKobo: 10000,
+      idempotencyKey: `airtime-minimum-${randomUUID()}`,
+      pin: "2468",
+    },
+  );
+  assert.equal(minimumAirtimePurchase.status, "success");
+  assert.equal(minimumAirtimePurchase.amountKobo, 10000);
+
+  const customAmountRequest = {
+    service: "airtime",
+    details: customAirtimeDetails,
+    amountKobo: 12550,
+    idempotencyKey: `airtime-custom-${randomUUID()}`,
+    pin: "2468",
+  };
+  const customAmountPurchase = await callable(
+    "createPurchase",
+    customAirtimeUser.token,
+    customAmountRequest,
+  );
+  assert.equal(customAmountPurchase.status, "success");
+  assert.equal(customAmountPurchase.amountKobo, 12550);
+  const repeatedCustomPurchase = await callable(
+    "createPurchase",
+    customAirtimeUser.token,
+    customAmountRequest,
+  );
+  assert.equal(
+    repeatedCustomPurchase.transactionId,
+    customAmountPurchase.transactionId,
+  );
+  await assert.rejects(
+    callable("createPurchase", customAirtimeUser.token, {
+      ...customAmountRequest,
+      amountKobo: customAmountRequest.amountKobo + 1,
+    }),
+    (error) =>
+      error.code === "ALREADY_EXISTS" &&
+      error.message ===
+        "This transaction key was already used for a different request.",
+  );
+  const customAmountTransaction = await db
+    .collection("transactions")
+    .doc(customAmountPurchase.transactionId)
+    .get();
+  assert.equal(customAmountTransaction.get("catalogItem.id"), "custom-airtime");
+  assert.equal(customAmountTransaction.get("catalogItem.priceKobo"), 12550);
+  assert.equal(
+    (await callable("getWalletSummary", customAirtimeUser.token)).balanceKobo,
+    77450,
+  );
 });
 
 test("Firestore emulator rules deny client document reads and writes", {
@@ -513,8 +603,8 @@ test("security audit events cover PIN, profile, lockout, and account deletion wi
       }),
     );
   }
-  assert.equal((await credentialsRef.get()).exists, false);
   await callable("deleteAccount", user.token);
+  assert.equal((await credentialsRef.get()).exists, false);
 
   const after = await db.collection("auditEvents").get();
   const addedEvents = after.docs
@@ -755,7 +845,7 @@ test("phone and password sign-in returns a customer Firebase session", {
       callable("signInWithCustomerPassword", null, {
         phoneNumber,
         password: "incorrect password 1",
-      }),
+      }, `127.0.0.${attempt + 2}`),
       (error) => error.code === "UNAUTHENTICATED",
     );
   }
@@ -763,19 +853,19 @@ test("phone and password sign-in returns a customer Firebase session", {
     callable("signInWithCustomerPassword", null, {
       phoneNumber,
       password: "incorrect password 1",
-    }),
+    }, "127.0.0.6"),
     (error) => error.code === "UNAUTHENTICATED",
   );
   await assert.rejects(
     callable("signInWithCustomerPassword", null, {
       phoneNumber,
       password: "correct horse 8",
-    }),
+    }, "127.0.0.7"),
     (error) => error.code === "UNAUTHENTICATED",
   );
 });
 
-test("verified phone session can set a password and continue without SMS", {
+test("verified phone session can set a six-digit PIN and continue without SMS", {
   skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
 }, async () => {
   const phoneNumber = `+23480${String(Date.now()).slice(-8)}`;
@@ -783,25 +873,25 @@ test("verified phone session can set a password and continue without SMS", {
   const profile = await callable("ensureAccountProfile", phoneUser.idToken);
   assert.equal(profile.phoneNumber, phoneNumber);
 
-  const savedPassword = await callable(
+  const savedPin = await callable(
     "setCustomerPassword",
     phoneUser.idToken,
-    { password: "correct horse 8" },
+    { pin: "012345" },
   );
-  assert.equal(typeof savedPassword.customToken, "string");
+  assert.equal(typeof savedPin.customToken, "string");
 
-  const passwordSessionToken = await signInWithCustomToken(
-    savedPassword.customToken,
+  const pinSessionToken = await signInWithCustomToken(
+    savedPin.customToken,
   );
   assert.equal(
-    (await callable("customerPasswordStatus", passwordSessionToken))
+    (await callable("customerPasswordStatus", pinSessionToken))
       .hasPassword,
     true,
   );
   const subsequentSignIn = await callable(
     "signInWithCustomerPassword",
     null,
-    { phoneNumber, password: "correct horse 8" },
+    { phoneNumber, pin: "012345" },
   );
   assert.equal(typeof subsequentSignIn.customToken, "string");
 });
@@ -825,5 +915,51 @@ test("recipient lookups are limited to 20 per user each hour", {
     (error) =>
       error.code === "RESOURCE_EXHAUSTED" &&
       error.message === "Recipient lookup limit reached. Try again later.",
+  );
+});
+
+test("biller verification is authenticated, masks names, and rate limits per user", {
+  skip: process.env.RUN_WALLET_EMULATOR_TESTS !== "true",
+}, async () => {
+  await assert.rejects(
+    publicCallable("verifyMeter", {
+      provider: "ikeja",
+      meterNumber: "1111111111111",
+      meterType: "Prepaid",
+    }),
+    (error) => error.code === "UNAUTHENTICATED",
+  );
+
+  const user = await createUser();
+  const meter = await callable("verifyMeter", user.token, {
+    provider: "ikeja",
+    meterNumber: "1111111111111",
+    meterType: "Prepaid",
+  });
+  assert.deepEqual(Object.keys(meter), ["maskedName"]);
+  assert.equal(meter.maskedName, "E**** M**** C****");
+
+  const smartcard = await callable("verifySmartcard", user.token, {
+    provider: "gotv",
+    smartcardNumber: "1212121212",
+  });
+  assert.deepEqual(Object.keys(smartcard), ["maskedName"]);
+  assert.equal(smartcard.maskedName, "E**** T**** C****");
+
+  for (let lookup = 2; lookup < 20; lookup += 1) {
+    await callable("verifyMeter", user.token, {
+      provider: "ikeja",
+      meterNumber: "1111111111111",
+      meterType: "Prepaid",
+    });
+  }
+  await assert.rejects(
+    callable("verifySmartcard", user.token, {
+      provider: "gotv",
+      smartcardNumber: "1212121212",
+    }),
+    (error) =>
+      error.code === "RESOURCE_EXHAUSTED" &&
+      error.message === "Too many biller checks. Try again later.",
   );
 });

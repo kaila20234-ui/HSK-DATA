@@ -9,12 +9,24 @@ const passwordMinLength = 10;
 const passwordMaxLength = 128;
 const passwordHashLength = 64;
 
+export const customerSignInPinLimits = {
+  failedAttempts: 5,
+  lockoutMs: 15 * 60 * 1000,
+} as const;
+
 export interface CustomerPasswordRecord {
   version?: unknown;
   salt?: unknown;
   hash?: unknown;
   failedAttempts?: unknown;
   lockedUntilMs?: unknown;
+}
+
+export function validateCustomerPin(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{6}$/.test(value)) {
+    throw new HttpsError("invalid-argument", "Enter a 6-digit PIN.");
+  }
+  return value;
 }
 
 export function normalizeCustomerPhone(value: unknown): string {

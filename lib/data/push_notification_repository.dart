@@ -11,11 +11,14 @@ class PushNotificationRepository {
   final FirebaseFunctions _functions;
 
   Future<bool> requestPermissionAndRegister() async {
+    if (useFirebaseEmulators) return false;
+
     final settings = await _messaging.requestPermission();
     if (settings.authorizationStatus == AuthorizationStatus.denied) {
       return false;
     }
 
+    await _messaging.setAutoInitEnabled(true);
     // Functions Admin SDK multicast requires an FCM registration token.
     // ignore: deprecated_member_use
     final token = await _messaging.getToken();
@@ -28,6 +31,7 @@ class PushNotificationRepository {
   }
 
   Future<void> unregisterCurrentToken() async {
+    if (useFirebaseEmulators) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     // Functions Admin SDK multicast requires an FCM registration token.

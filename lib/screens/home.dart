@@ -10,6 +10,7 @@ mixin _HomeScreen on State<HskDataShell> {
   bool get _balanceVisible;
   set _balanceVisible(bool value);
   WalletController get _walletController;
+  WalletFundingRepository get _walletFundingRepository;
 
   // The data-plan flow can pass a selected plan into the service form.
   // ignore: unused_element_parameter
@@ -128,20 +129,13 @@ mixin _HomeScreen on State<HskDataShell> {
     return l10n.goodEvening;
   }
 
-  void _showWalletFundingNotice() {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Wallet funding'),
-        content: const Text(
-          'Wallet funding is not available yet. No payment has been made.',
+  Future<void> _openWalletFunding() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => AddMoneyScreen(
+          repository: _walletFundingRepository,
+          onFundingConfirmed: _walletController.refreshAfterMutation,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('OK'),
-          ),
-        ],
       ),
     );
   }
@@ -171,7 +165,7 @@ mixin _HomeScreen on State<HskDataShell> {
             setState(() => _balanceVisible = visible),
         addMoneyLabel: walletActions ? 'Fund' : 'Add money',
         sendMoneyLabel: walletActions ? 'Transfer' : 'Send money',
-        onAddMoney: _showWalletFundingNotice,
+        onAddMoney: _openWalletFunding,
         onSendMoney: () => _openService(_HskDataShellState._services[4]),
       );
     }

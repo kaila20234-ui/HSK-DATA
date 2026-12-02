@@ -142,6 +142,36 @@ test("legacy Paystack signatures are accepted only when the timestamped header i
   );
 });
 
+test("Paystack webhook returns 401 for invalid signatures without legacy fallback", async () => {
+  const { client } = createFakeClient();
+  const service = createPaystackFundingService({
+    db: {},
+    client,
+    getSecretKey: () => secretKey,
+    getSigningSecret: () => signingSecret,
+    minAmountKobo: 10_000,
+    maxAmountKobo: 10_000_000,
+  });
+  const rawBody = Buffer.from('{"event":"charge.success","data":{"reference":"ref-1"}}');
+
+  assert.equal(
+    await service.handleWebhook(rawBody, "invalid-current-signature", undefined),
+    401,
+  );
+  assert.equal(
+    await service.handleWebhook(rawBody, undefined, "invalid-legacy-signature"),
+    401,
+  );
+  assert.equal(
+    await service.handleWebhook(
+      rawBody,
+      "invalid-current-signature",
+      legacySignature(rawBody),
+    ),
+    401,
+  );
+});
+
 test("wallet funding rejects amounts outside its safe integer bounds", async () => {
   const { client } = createFakeClient();
   const service = createPaystackFundingService({

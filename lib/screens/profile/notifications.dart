@@ -1,9 +1,14 @@
 part of '../../main.dart';
 
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({required this.settingsStore, super.key});
+  const NotificationsScreen({
+    required this.settingsStore,
+    this.useEmulators = useFirebaseEmulators,
+    super.key,
+  });
 
   final SettingsStore settingsStore;
+  final bool useEmulators;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -101,6 +106,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _enablePushNotifications() async {
+    if (widget.useEmulators) {
+      _showMessage(
+        'Push notifications require a real Firebase project. '
+        'You can still test notification preferences in emulator mode.',
+      );
+      return;
+    }
+
     setState(() => _registeringDevice = true);
     try {
       final registered = await PushNotificationRepository()

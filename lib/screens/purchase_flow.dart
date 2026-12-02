@@ -22,6 +22,7 @@ class PurchaseFlowScreen extends StatefulWidget {
 
 class _PurchaseFlowScreenState extends State<PurchaseFlowScreen> {
   PurchaseResult? _result;
+  BillerVerificationResult? _billerVerification;
   String? _error;
   bool _processing = false;
 
@@ -31,6 +32,25 @@ class _PurchaseFlowScreenState extends State<PurchaseFlowScreen> {
       _processing = true;
     });
     try {
+      if (_needsBillerVerification && _billerVerification == null) {
+        final provider = widget.attempt.details['provider']?.toString() ?? '';
+        final verification = widget.attempt.service == 'electricity'
+            ? await widget.repository.verifyMeter(
+                provider: provider,
+                meterNumber:
+                    widget.attempt.details['meterNumber']?.toString() ?? '',
+                meterType:
+                    widget.attempt.details['meterType']?.toString() ?? '',
+              )
+            : await widget.repository.verifySmartcard(
+                provider: provider,
+                smartcardNumber:
+                    widget.attempt.details['smartcardNumber']?.toString() ?? '',
+              );
+        if (!mounted) return;
+        setState(() => _billerVerification = verification);
+        return;
+      }
       var hasPin = await widget.pinRepository.hasPin();
       if (!mounted) return;
       if (!hasPin) {
@@ -80,6 +100,10 @@ class _PurchaseFlowScreenState extends State<PurchaseFlowScreen> {
     await _continue();
   }
 
+  bool get _needsBillerVerification =>
+      !widget.isTransfer &&
+      const {'electricity', 'tv'}.contains(widget.attempt.service);
+
   @override
   Widget build(BuildContext context) {
     final result = _result;
@@ -119,6 +143,23 @@ class _PurchaseFlowScreenState extends State<PurchaseFlowScreen> {
                   ],
                 ),
               ),
+              if (_billerVerification case final verification?) ...[
+                const SizedBox(height: AppSpacing.x3),
+                AppCard(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Verified customer',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      const SizedBox(height: AppSpacing.x1),
+                      Text(verification.maskedName),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: AppSpacing.x3),
               if (_error != null)
                 AppCard(
@@ -202,6 +243,10 @@ class _PurchaseFlowScreenState extends State<PurchaseFlowScreen> {
               _receiptRow('Amount', formatKoboAsNaira(result.amountKobo)),
               _receiptRow('Time', result.createdAt.toLocal().toString()),
               _receiptRow('Status', result.status),
+              if (result.providerToken != null)
+                _receiptRow('Electricity token', result.providerToken!),
+              if (result.providerUnits != null)
+                _receiptRow('Units', result.providerUnits!),
               if (result.failureReason != null)
                 _receiptRow('Reason', result.failureReason!),
             ],

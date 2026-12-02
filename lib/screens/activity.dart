@@ -132,7 +132,9 @@ mixin _ActivityScreen on State<HskDataShell> {
                       ? null
                       : _walletController.loadNextTransactionsPage,
                   child: Text(
-                    _walletController.loadingMore ? l10n.loading : l10n.loadMore,
+                    _walletController.loadingMore
+                        ? l10n.loading
+                        : l10n.loadMore,
                   ),
                 ),
               ),
@@ -300,6 +302,10 @@ mixin _ActivityScreen on State<HskDataShell> {
               _detailRow('Amount', transaction.amount),
               _detailRow('Date', transaction.subtitle),
               _detailRow('Status', transaction.status),
+              if (transaction.providerToken != null)
+                _detailRow('Electricity token', transaction.providerToken!),
+              if (transaction.providerUnits != null)
+                _detailRow('Units', transaction.providerUnits!),
               _detailRow(
                 'Reference',
                 transaction.reference ??

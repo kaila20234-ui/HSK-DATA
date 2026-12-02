@@ -38,6 +38,8 @@ class WalletTransaction {
     required this.feeKobo,
     required this.details,
     required this.providerReference,
+    this.providerToken,
+    this.providerUnits,
     required this.failureReason,
     required this.createdAt,
     required this.updatedAt,
@@ -50,6 +52,8 @@ class WalletTransaction {
   final int feeKobo;
   final Map<String, Object?> details;
   final String? providerReference;
+  final String? providerToken;
+  final String? providerUnits;
   final String? failureReason;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -77,6 +81,8 @@ class WalletTransaction {
       feeKobo: _requiredKobo(value['feeKobo'], 'transaction fee'),
       details: Map<String, Object?>.from(details),
       providerReference: _optionalString(value['providerReference']),
+      providerToken: _optionalString(value['providerToken']),
+      providerUnits: _optionalString(value['providerUnits']),
       failureReason: _optionalString(value['failureReason']),
       createdAt: _callableDate(value['createdAt']),
       updatedAt: _callableDate(value['updatedAt']),
@@ -333,6 +339,8 @@ TransactionItem transactionItemFromWallet(WalletTransaction transaction) {
     incoming: incoming,
     reference: transaction.providerReference ?? transaction.id,
     failureReason: transaction.failureReason,
+    providerToken: transaction.providerToken,
+    providerUnits: transaction.providerUnits,
     isPreview: false,
   );
 }

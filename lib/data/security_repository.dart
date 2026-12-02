@@ -17,6 +17,12 @@ class SecurePinRepository implements PinRepository {
   static const _storageKey = 'hsk_data.transaction_pin.v1';
   final FlutterSecureStorage _storage;
 
+  void _ensureLocalPinFallbackAllowed() {
+    if (kReleaseMode) {
+      throw StateError("Can't verify right now, try again");
+    }
+  }
+
   @override
   Future<bool> hasPin() async {
     if (Firebase.apps.isNotEmpty) {
@@ -40,6 +46,7 @@ class SecurePinRepository implements PinRepository {
         throw StateError("Can't verify right now, try again");
       }
     }
+    _ensureLocalPinFallbackAllowed();
     return await _storage.read(key: _storageKey) != null;
   }
 
@@ -73,6 +80,7 @@ class SecurePinRepository implements PinRepository {
         throw StateError("Can't verify right now, try again");
       }
     }
+    _ensureLocalPinFallbackAllowed();
     return _verifyLocalPin(pin);
   }
 
@@ -102,6 +110,7 @@ class SecurePinRepository implements PinRepository {
       }
     }
 
+    _ensureLocalPinFallbackAllowed();
     final random = math.Random.secure();
     final salt = base64UrlEncode(
       List<int>.generate(16, (_) => random.nextInt(256)),
@@ -146,6 +155,7 @@ class SecurePinRepository implements PinRepository {
       }
     }
 
+    _ensureLocalPinFallbackAllowed();
     if (!await _verifyLocalPin(currentPin)) {
       throw StateError('Current PIN is incorrect.');
     }

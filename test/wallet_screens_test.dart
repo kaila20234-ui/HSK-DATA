@@ -72,6 +72,63 @@ class _TransactionRepository implements TransactionRepository {
 }
 
 void main() {
+  testWidgets('airtime accepts custom amounts of at least ₦100', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final walletController = WalletController(
+      walletRepository: _WalletRepository(),
+      transactionRepository: _TransactionRepository(),
+    );
+    final profileController = ProfileController(
+      repository: _ProfileRepository(),
+    );
+    await profileController.load();
+    await walletController.load();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HskDataShell(
+          isPreview: false,
+          walletController: walletController,
+          profileController: profileController,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.text('Airtime').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final fields = find.byType(TextFormField);
+    final amountField = fields.last;
+    final amountTextField = find.descendant(
+      of: amountField,
+      matching: find.byType(TextField),
+    );
+    expect(tester.widget<TextField>(amountTextField).readOnly, isFalse);
+    await tester.enterText(fields.first, '08012345678');
+    await tester.enterText(amountField, '99.99');
+    await tester.ensureVisible(find.text('Review details'));
+    await tester.tap(find.text('Review details'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Airtime amount must be at least ₦100.'), findsOneWidget);
+
+    await tester.enterText(amountField, '125.50');
+    await tester.ensureVisible(find.text('Review details'));
+    await tester.tap(find.text('Review details'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Review purchase'), findsAtLeastNWidgets(1));
+    expect(find.text('₦125.50'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('real Home, Wallet, Activity, and data plans use callable data', (
     tester,
   ) async {

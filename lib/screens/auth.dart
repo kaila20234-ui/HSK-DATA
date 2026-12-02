@@ -70,7 +70,7 @@ class _PhoneSignInScreen extends StatefulWidget {
 class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
   final _formKey = GlobalKey<FormState>();
   final _phoneController = TextEditingController();
-  final _passwordController = TextEditingController();
+  final _pinController = TextEditingController();
   final _codeController = TextEditingController();
   final _codeDigitControllers = List.generate(
     6,
@@ -81,7 +81,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
   int? _resendingToken;
   String? _errorMessage;
   bool _busy = false;
-  bool _passwordMode = true;
+  bool _pinSignInMode = true;
   int _resendSeconds = 0;
   Timer? _resendTimer;
 
@@ -92,7 +92,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
   void dispose() {
     _resendTimer?.cancel();
     _phoneController.dispose();
-    _passwordController.dispose();
+    _pinController.dispose();
     _codeController.dispose();
     for (final controller in _codeDigitControllers) {
       controller.dispose();
@@ -118,7 +118,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
             Text(
               waitingForCode
                   ? 'Check your messages'
-                  : _passwordMode
+                  : _pinSignInMode
                   ? 'Welcome back.'
                   : 'Your money, made simpler.',
               style: Theme.of(context).textTheme.displaySmall,
@@ -128,11 +128,11 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
               waitingForCode
                   ? 'Enter the verification code we sent to '
                         '$_normalizedPhone.'
-                  : _passwordMode
-                  ? 'Sign in with your phone number and password. SMS is only '
+                  : _pinSignInMode
+                  ? 'Sign in with your phone number and PIN. SMS is only '
                         'needed to create an account or recover access.'
                   : 'Verify your phone number by SMS to create an account or '
-                        'recover your password.',
+                        'recover your PIN.',
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -156,18 +156,26 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
                   return null;
                 },
               ),
-            if (!waitingForCode && _passwordMode)
+            if (!waitingForCode && _pinSignInMode)
               TextFormField(
-                controller: _passwordController,
+                controller: _pinController,
                 obscureText: true,
                 textInputAction: TextInputAction.done,
                 decoration: const InputDecoration(
-                  labelText: 'Password',
+                  labelText: 'PIN or existing password',
+                  helperText:
+                      'Use your 6-digit PIN. Existing passwords still work.',
                   prefixIcon: Icon(Icons.lock_outline_rounded),
                 ),
                 validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Enter your password.';
+                  if (value == null ||
+                      (!RegExp(r'^\d{6}$').hasMatch(value) &&
+                          !(value.length >= 10 &&
+                              value.length <= 128 &&
+                              value.trim() == value &&
+                              RegExp(r'[A-Za-z]').hasMatch(value) &&
+                              RegExp(r'\d').hasMatch(value)))) {
+                    return 'Enter a 6-digit PIN or your existing password.';
                   }
                   return null;
                 },
@@ -285,13 +293,13 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
                     ? null
                     : waitingForCode
                     ? _verifyCode
-                    : _passwordMode
-                    ? _signInWithPassword
+                    : _pinSignInMode
+                    ? _signInWithPin
                     : _sendCode,
                 isLoading: _busy,
                 label: waitingForCode
                     ? 'Verify and continue'
-                    : _passwordMode
+                    : _pinSignInMode
                     ? 'Sign in'
                     : 'Send SMS code',
               ),
@@ -303,29 +311,14 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
                   onPressed: _busy
                       ? null
                       : () => setState(() {
-                          _passwordMode = !_passwordMode;
+                          _pinSignInMode = !_pinSignInMode;
                           _errorMessage = null;
                         }),
                   child: Text(
-                    _passwordMode
-                        ? 'New here or forgot your password? Verify by SMS'
-                        : 'Already have a password? Sign in',
+                    _pinSignInMode
+                        ? 'New here or forgot your PIN? Verify by SMS'
+                        : 'Already have a PIN? Sign in',
                   ),
-                ),
-              ),
-            ],
-            if (!waitingForCode &&
-                canUseDevSignIn(
-                  isDebugBuild: kDebugMode,
-                  useEmulators: useFirebaseEmulators,
-                )) ...[
-              const SizedBox(height: AppSpacing.x2),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: _busy ? null : _devSignIn,
-                  icon: const Icon(Icons.developer_mode_rounded),
-                  label: const Text('Dev sign-in (emulator only)'),
                 ),
               ),
             ],
@@ -453,7 +446,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
     await _signInWithCredential(credential);
   }
 
-  Future<void> _signInWithPassword() async {
+  Future<void> _signInWithPin() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _busy = true;
@@ -464,7 +457,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
           .httpsCallable('signInWithCustomerPassword')
           .call<Map<String, dynamic>>({
             'phoneNumber': _normalizedPhone,
-            'password': _passwordController.text,
+            'pin': _pinController.text,
           });
       final customToken = response.data['customToken'];
       if (customToken is! String || customToken.isEmpty) {
@@ -475,8 +468,7 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _errorMessage =
-            error.message ?? 'Phone number or password is incorrect.';
+        _errorMessage = error.message ?? 'Phone number or PIN is incorrect.';
       });
     } on FirebaseAuthException catch (error) {
       if (!mounted) return;
@@ -489,48 +481,6 @@ class _PhoneSignInScreenState extends State<_PhoneSignInScreen> {
       setState(() {
         _busy = false;
         _errorMessage = 'Could not sign in: $error';
-      });
-    }
-  }
-
-  Future<void> _devSignIn() async {
-    if (!canUseDevSignIn(
-      isDebugBuild: kDebugMode,
-      useEmulators: useFirebaseEmulators,
-    )) {
-      throw StateError(
-        'Dev sign-in is available only in debug builds using Firebase emulators.',
-      );
-    }
-    setState(() {
-      _busy = true;
-      _errorMessage = null;
-    });
-
-    const email = 'dev@hsk-data.local';
-    const password = 'hsk-data-emulator-only';
-    final auth = FirebaseAuth.instance;
-    try {
-      try {
-        await auth.createUserWithEmailAndPassword(
-          email: email,
-          password: password,
-        );
-      } on FirebaseAuthException catch (error) {
-        if (error.code != 'email-already-in-use') rethrow;
-        await auth.signInWithEmailAndPassword(email: email, password: password);
-      }
-    } on FirebaseAuthException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _errorMessage = error.message ?? error.code;
-      });
-    } on PlatformException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _errorMessage = error.message ?? error.code;
       });
     }
   }

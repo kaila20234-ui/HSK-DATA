@@ -14,7 +14,7 @@ import { createTransport } from "nodemailer";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { setGlobalOptions } from "firebase-functions/v2";
-import { defineSecret } from "firebase-functions/params";
+import { defineSecret, defineString } from "firebase-functions/params";
 import {
   hashAdminOtp,
   matchesAdminOtp,
@@ -22,9 +22,11 @@ import {
   validateAdminOtp,
 } from "./admin-email-otp.js";
 import {
+  customerSignInPinLimits,
   makeCustomerPasswordRecord,
   normalizeCustomerPhone,
   validateCustomerPassword,
+  validateCustomerPin,
   verifyCustomerPassword,
   type CustomerPasswordRecord,
 } from "./customer-password.js";
@@ -42,6 +44,7 @@ import {
   validateSpecialDataPrice,
 } from "./data-pricing.js";
 import {
+  providerVerificationLimits,
   purchaseLimits,
   supportLimits,
   walletFundingLimits,
@@ -55,6 +58,8 @@ import {
   getProviderAdapter,
   type ProviderRequest,
 } from "./providers/index.js";
+import { createVtpassRequestId } from "./providers/vtpass-request-id.js";
+import type { VtpassProviderConfig } from "./providers/vtpass.js";
 import type { CatalogItemRecord } from "./wallet-model.js";
 import {
   getProfileData,
@@ -88,6 +93,13 @@ const paystackSecretKey = defineSecret("PAYSTACK_SECRET_KEY");
 const paystackWebhookSigningSecret = defineSecret(
   "PAYSTACK_WEBHOOK_SIGNING_SECRET",
 );
+const vtpassApiKey = defineSecret("VTPASS_API_KEY");
+const vtpassSecretKey = defineSecret("VTPASS_SECRET_KEY");
+const vtpassPublicKey = defineSecret("VTPASS_PUBLIC_KEY");
+const vtpassBaseUrl = defineString("VTPASS_BASE_URL", {
+  default: "https://sandbox.vtpass.com/api",
+});
+const vtpassSecrets = [vtpassApiKey, vtpassSecretKey, vtpassPublicKey];
 const paystackFunding = createPaystackFundingService({
   db: getFirestore(),
   client: new HttpPaystackClient(),
@@ -107,6 +119,37 @@ const adminEmailOtpSecrets = [
 ];
 const localAdminOtpHashSecret =
   "local-emulator-only-admin-otp-hash-secret-32";
+
+function readVtpassConfig(): VtpassProviderConfig {
+  return {
+    baseUrl: vtpassBaseUrl.value(),
+    apiKey: vtpassApiKey.value(),
+    secretKey: vtpassSecretKey.value(),
+    publicKey: vtpassPublicKey.value(),
+  };
+}
+
+function vtpassSecretsConfigured(config: VtpassProviderConfig): boolean {
+  return Boolean(
+    config.apiKey.trim() &&
+      config.secretKey.trim() &&
+      config.publicKey.trim(),
+  );
+}
+
+function paystackSecretsConfigured(): boolean {
+  return Boolean(
+    paystackSecretKey.value().trim() &&
+      paystackWebhookSigningSecret.value().trim(),
+  );
+}
+
+function getConfiguredProviderAdapter() {
+  const provider = process.env.WALLET_PROVIDER ?? "mock";
+  return provider === "vtpass"
+    ? getProviderAdapter({ vtpass: readVtpassConfig() })
+    : getProviderAdapter();
+}
 
 function getAdminOtpHashSecret(): string {
   return isFunctionsEmulatorRuntime()
@@ -144,7 +187,7 @@ function requireVerifiedPhoneSession(request: {
   ) {
     throw new HttpsError(
       "unauthenticated",
-      "Verify your phone number before setting a password.",
+      "Verify your phone number before setting a sign-in PIN.",
     );
   }
   return { uid, phoneNumber: tokenPhoneNumber };
@@ -154,7 +197,17 @@ export const setCustomerPassword = onCall(
   { enforceAppCheck },
   async (request) => {
     const { uid, phoneNumber } = requireVerifiedPhoneSession(request);
-    const password = validateCustomerPassword(request.data?.password);
+    const hasPin = request.data?.pin !== undefined;
+    const hasPassword = request.data?.password !== undefined;
+    if (hasPin && hasPassword) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Provide a sign-in PIN or a legacy password, not both.",
+      );
+    }
+    const signInSecret = hasPin
+      ? validateCustomerPin(request.data?.pin)
+      : validateCustomerPassword(request.data?.password);
     const db = getFirestore();
     const userRef = db.collection("users").doc(uid);
     const credentialRef = db.collection("customerCredentials").doc(uid);
@@ -168,11 +221,11 @@ export const setCustomerPassword = onCall(
       if (!user.exists || user.get("phoneNumber") !== phoneNumber) {
         throw new HttpsError(
           "failed-precondition",
-          "Verify the phone number on this account before setting its password.",
+          "Verify the phone number on this account before setting its sign-in PIN.",
         );
       }
       const isPasswordReset = credential.exists;
-      transaction.set(credentialRef, makeCustomerPasswordRecord(password));
+      transaction.set(credentialRef, makeCustomerPasswordRecord(signInSecret));
       transaction.create(auditRef, {
         event: isPasswordReset ? "customer_password_reset" : "customer_password_created",
         actorUid: uid,
@@ -190,13 +243,21 @@ export const signInWithCustomerPassword = onCall(
   { enforceAppCheck },
   async (request) => {
     const phoneNumber = normalizeCustomerPhone(request.data?.phoneNumber);
-    const password = request.data?.password;
+    const hasPin = request.data?.pin !== undefined;
+    const hasPassword = request.data?.password !== undefined;
+    const signInSecret = hasPin
+      ? request.data?.pin
+      : request.data?.password;
     if (
-      typeof password !== "string" ||
-      password.length === 0 ||
-      password.length > 128
+      (hasPin && hasPassword) ||
+      typeof signInSecret !== "string" ||
+      signInSecret.length === 0 ||
+      signInSecret.length > 128
     ) {
-      throw new HttpsError("unauthenticated", "Phone number or password is incorrect.");
+      throw new HttpsError(
+        "unauthenticated",
+        "Phone number or sign-in credential is incorrect.",
+      );
     }
 
     const db = getFirestore();
@@ -249,19 +310,39 @@ export const signInWithCustomerPassword = onCall(
       .limit(2)
       .get();
     if (users.size !== 1) {
-      throw new HttpsError("unauthenticated", "Phone number or password is incorrect.");
+      throw new HttpsError(
+        "unauthenticated",
+        "Phone number or sign-in credential is incorrect.",
+      );
     }
     const user = users.docs[0];
     if (!user) {
-      throw new HttpsError("unauthenticated", "Phone number or password is incorrect.");
+      throw new HttpsError(
+        "unauthenticated",
+        "Phone number or sign-in credential is incorrect.",
+      );
     }
 
     const credentialRef = db.collection("customerCredentials").doc(user.id);
     const credentialSnapshot = await credentialRef.get();
     if (!credentialSnapshot.exists) {
-      throw new HttpsError("unauthenticated", "Phone number or password is incorrect.");
+      throw new HttpsError(
+        "unauthenticated",
+        "Phone number or sign-in credential is incorrect.",
+      );
     }
     const credential = credentialSnapshot.data() as CustomerPasswordRecord;
+    const credentialLockUntil = credential.lockedUntilMs;
+    if (
+      typeof credentialLockUntil === "number" &&
+      Number.isSafeInteger(credentialLockUntil) &&
+      credentialLockUntil > Date.now()
+    ) {
+      throw new HttpsError(
+        "unauthenticated",
+        "Phone number or sign-in credential is incorrect. If you've tried several times, wait before trying again.",
+      );
+    }
     const limitIds = passwordSignInLimitIds(user.id, ipAddress);
     const accountIpLimitRef = db
       .collection("customerPasswordSignInLimits")
@@ -287,10 +368,10 @@ export const signInWithCustomerPassword = onCall(
       });
       throw new HttpsError(
         "unauthenticated",
-        "Phone number or password is incorrect. If you've tried several times, wait before trying again.",
+        "Phone number or sign-in credential is incorrect. If you've tried several times, wait before trying again.",
       );
     }
-    const passwordMatches = verifyCustomerPassword(password, credential);
+    const passwordMatches = verifyCustomerPassword(signInSecret, credential);
     const result = await db.runTransaction(async (transaction) => {
       const [current, accountIpLimit] = await Promise.all([
         transaction.get(credentialRef),
@@ -326,7 +407,31 @@ export const signInWithCustomerPassword = onCall(
       ) {
         return { valid: false as const };
       }
+      const currentLockUntil = storedRecord.lockedUntilMs;
+      if (
+        typeof currentLockUntil === "number" &&
+        Number.isSafeInteger(currentLockUntil) &&
+        currentLockUntil > now
+      ) {
+        return { rateLimited: true as const };
+      }
       if (!passwordMatches) {
+        const previousFailures = storedRecord.failedAttempts;
+        const failuresBeforeAttempt =
+          typeof currentLockUntil === "number" &&
+          Number.isSafeInteger(currentLockUntil) &&
+          currentLockUntil <= now
+            ? 0
+            : typeof previousFailures === "number" &&
+                Number.isSafeInteger(previousFailures) &&
+                previousFailures >= 0
+              ? previousFailures
+              : 0;
+        const failedAttempts = failuresBeforeAttempt + 1;
+        const lockedUntilMs =
+          failedAttempts >= customerSignInPinLimits.failedAttempts
+            ? now + customerSignInPinLimits.lockoutMs
+            : null;
         const windowStartedAtMs =
           accountIpAttempts === 0 ? now : accountIpLimit.get("windowStartedAtMs");
         const expiresAt = Timestamp.fromMillis(
@@ -338,6 +443,18 @@ export const signInWithCustomerPassword = onCall(
           expiresAt,
           alerted: false,
         });
+        transaction.update(credentialRef, {
+          failedAttempts,
+          lockedUntilMs,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        if (lockedUntilMs !== null) {
+          transaction.create(db.collection("auditEvents").doc(), {
+            event: "customer_password_sign_in_locked",
+            actorUid: user.id,
+            timestamp: FieldValue.serverTimestamp(),
+          });
+        }
         return { valid: false as const };
       }
       transaction.delete(accountIpLimitRef);
@@ -352,7 +469,7 @@ export const signInWithCustomerPassword = onCall(
     if ("rateLimited" in result || !result.valid) {
       throw new HttpsError(
         "unauthenticated",
-        "Phone number or password is incorrect. If you've tried several times, wait before trying again.",
+        "Phone number or sign-in credential is incorrect. If you've tried several times, wait before trying again.",
       );
     }
     return {
@@ -559,7 +676,14 @@ export const verifyAdminEmailOtp = onCall(
 );
 
 export const getPaymentSetupStatus = onCall(
-  { enforceAppCheck, secrets: [paystackSecretKey] },
+  {
+    enforceAppCheck,
+    secrets: [
+      paystackSecretKey,
+      paystackWebhookSigningSecret,
+      ...vtpassSecrets,
+    ],
+  },
   (request) => {
     if (!request.auth) {
       throw new HttpsError(
@@ -571,10 +695,19 @@ export const getPaymentSetupStatus = onCall(
     const provider = process.env.WALLET_PROVIDER ?? "mock";
     const mockProviderInEmulator =
       provider === "mock" && isFunctionsEmulatorRuntime();
-    const transactionsEnabled = mockProviderInEmulator;
-    const paymentCollection = paystackSecretKey.value()
+    const config = readVtpassConfig();
+    const paymentConfigured = paystackSecretsConfigured();
+    const paymentCollection = paymentConfigured
       ? "paystack"
       : "not_configured";
+    const productionVtpassReady =
+      provider === "vtpass" &&
+      vtpassSecretsConfigured(config) &&
+      config.baseUrl === "https://vtpass.com/api" &&
+      paymentConfigured &&
+      !isFunctionsEmulatorRuntime();
+    const transactionsEnabled =
+      mockProviderInEmulator || productionVtpassReady;
     const paymentMessage = paymentCollection === "paystack"
       ? "Paystack wallet funding is configured."
       : "Payment collection is not configured.";
@@ -588,7 +721,9 @@ export const getPaymentSetupStatus = onCall(
         provider === "mock" && !mockProviderInEmulator
           ? `Service not available yet. Real airtime, bill, and transfer delivery is not configured. ${paymentMessage}`
           : transactionsEnabled
-          ? `Wallet transactions use the mock provider and do not move real money. ${paymentMessage}`
+          ? mockProviderInEmulator
+            ? `Wallet transactions use the mock provider and do not move real money. ${paymentMessage}`
+            : `VTpass purchases and Paystack wallet funding are configured.`
           : `The configured wallet provider is unavailable. ${paymentMessage}`,
     };
   },
@@ -1575,6 +1710,21 @@ function normalizeDetailsForHash(
   );
 }
 
+function validateCustomAirtimeAmount(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 10_000 ||
+    value > purchaseLimits.maxAmountPerTransactionKobo
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Enter an airtime amount between ₦100 and ₦100,000.",
+    );
+  }
+  return value;
+}
+
 function validateDetails(value: unknown): Record<string, string> {
   if (
     typeof value !== "object" ||
@@ -1759,6 +1909,12 @@ function transactionResponse(
     feeKobo: data.feeKobo ?? 0,
     details: data.details ?? {},
     providerReference: data.providerReference ?? id,
+    ...(typeof data.providerToken === "string"
+      ? { providerToken: data.providerToken }
+      : {}),
+    ...(typeof data.providerUnits === "string"
+      ? { providerUnits: data.providerUnits }
+      : {}),
     failureReason: data.failureReason ?? null,
     createdAt: data.createdAt ?? data.updatedAt ?? Timestamp.now(),
     updatedAt: data.updatedAt ?? data.createdAt ?? Timestamp.now(),
@@ -1785,10 +1941,14 @@ async function applyProviderFailureRefund(
   transactionId: string,
   failureReason: string,
   reference: string | null,
+  failureCode?: string,
 ): Promise<boolean> {
   const db = getFirestore();
   const transactionRef = db.collection("transactions").doc(transactionId);
   const ledgerRef = db.collection("ledgerEntries").doc(randomUUID());
+  const alertRef = failureCode === "018"
+    ? db.collection("adminAlerts").doc(`vtpass-wallet-low-${transactionId}`)
+    : null;
   const uid = await db.runTransaction(async (transaction) => {
     const transactionSnapshot = await transaction.get(transactionRef);
     if (!transactionSnapshot.exists ||
@@ -1807,7 +1967,10 @@ async function applyProviderFailureRefund(
       throw new HttpsError("data-loss", "Cannot safely refund this transaction.");
     }
     const walletRef = db.collection("wallets").doc(uid);
-    const walletSnapshot = await transaction.get(walletRef);
+    const [walletSnapshot, alertSnapshot] = await Promise.all([
+      transaction.get(walletRef),
+      alertRef ? transaction.get(alertRef) : Promise.resolve(null),
+    ]);
     const currentBalance = walletSnapshot.get("balanceKobo");
     if (
       typeof currentBalance !== "number" ||
@@ -1836,6 +1999,15 @@ async function applyProviderFailureRefund(
       failureReason,
       updatedAt: FieldValue.serverTimestamp(),
     });
+    if (alertRef && alertSnapshot && !alertSnapshot.exists) {
+      transaction.create(alertRef, {
+        type: "vtpass_wallet_insufficient_balance",
+        transactionId,
+        providerCode: "018",
+        createdAt: FieldValue.serverTimestamp(),
+        status: "open",
+      });
+    }
     return uid;
   });
   if (uid == null) return false;
@@ -1856,6 +2028,8 @@ async function applyProviderFailureRefund(
 async function applyProviderSuccess(
   transactionId: string,
   reference: string | null,
+  providerToken?: string,
+  providerUnits?: string,
 ): Promise<boolean> {
   const db = getFirestore();
   const transactionRef = db.collection("transactions").doc(transactionId);
@@ -1865,6 +2039,8 @@ async function applyProviderSuccess(
     transaction.update(transactionRef, {
       status: "success",
       providerReference: reference,
+      ...(providerToken ? { providerToken } : {}),
+      ...(providerUnits ? { providerUnits } : {}),
       failureReason: null,
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -1903,11 +2079,30 @@ function providerRequestFromTransaction(
     throw new HttpsError("data-loss", "Transaction provider details are invalid.");
   }
   const catalogData = catalog as Record<string, unknown>;
+  const providerRequestId = data.providerRequestId;
+  if (
+    providerRequestId !== undefined &&
+    providerRequestId !== null &&
+    typeof providerRequestId !== "string"
+  ) {
+    throw new HttpsError("data-loss", "Transaction provider reference is invalid.");
+  }
+  const normalizedDetails = { ...(details as Record<string, string>) };
+  if (
+    !normalizedDetails.phone &&
+    typeof data.providerPhone === "string" &&
+    data.providerPhone.length > 0
+  ) {
+    normalizedDetails.phone = data.providerPhone;
+  }
   return {
     transactionId,
+    providerRequestId: typeof providerRequestId === "string"
+      ? providerRequestId
+      : null,
     service: service as ProviderRequest["service"],
     amountKobo: data.amountKobo as number,
-    details: details as Record<string, string>,
+    details: normalizedDetails,
     catalogItem: {
       id: String(catalogData.id),
       network: typeof catalogData.network === "string"
@@ -1917,6 +2112,14 @@ function providerRequestFromTransaction(
       name: String(catalogData.name),
     },
   };
+}
+
+function normalizeProviderPhone(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const phone = value.replace(/\s+/g, "");
+  if (/^0\d{10}$/.test(phone)) return phone;
+  if (/^\+234\d{10}$/.test(phone)) return `0${phone.slice(4)}`;
+  return null;
 }
 
 async function submitToProvider(
@@ -1933,7 +2136,7 @@ async function submitToProvider(
 }
 
 export const createPurchase = onCall(
-  { enforceAppCheck },
+  { enforceAppCheck, secrets: [...vtpassSecrets, paystackSecretKey, paystackWebhookSigningSecret] },
   async (request) => {
     const uid = requireUid(request);
     const service = request.data?.service;
@@ -1941,7 +2144,13 @@ export const createPurchase = onCall(
       throw new HttpsError("invalid-argument", "Purchase service is invalid.");
     }
     const details = validateDetails(request.data?.details);
-    if (!details.catalogItemId) {
+    const catalogItemId = details.catalogItemId;
+    const hasCatalogItem = catalogItemId !== undefined;
+    const customAirtimeAmountKobo =
+      service === "airtime" && !hasCatalogItem
+        ? validateCustomAirtimeAmount(request.data?.amountKobo)
+        : null;
+    if (!hasCatalogItem && customAirtimeAmountKobo === null) {
       throw new HttpsError(
         "invalid-argument",
         "Choose an available catalog option.",
@@ -1977,16 +2186,37 @@ export const createPurchase = onCall(
     const idempotencyKey = validateIdempotencyKey(
       request.data?.idempotencyKey,
     );
-    const providerAdapter = getProviderAdapter();
+    const providerName = process.env.WALLET_PROVIDER ?? "mock";
+    const providerAdapter = getConfiguredProviderAdapter();
+    if (
+      providerName === "vtpass" &&
+      !isFunctionsEmulatorRuntime() &&
+      (!vtpassSecretsConfigured(readVtpassConfig()) ||
+        !paystackSecretsConfigured() ||
+        readVtpassConfig().baseUrl !== "https://vtpass.com/api")
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Production transactions are not fully configured.",
+      );
+    }
     await verifyPinForTransaction(uid, request.data?.pin);
 
     const db = getFirestore();
     const transactionRef = db.collection("transactions").doc(randomUUID());
+    const providerRequestId = providerName === "vtpass"
+      ? createVtpassRequestId()
+      : null;
     const ledgerRef = db.collection("ledgerEntries").doc(randomUUID());
     const idempotencyRef = db
       .collection("idempotencyKeys")
       .doc(idempotencyDocumentId(uid, idempotencyKey));
-    const catalogRef = db.collection("catalog").doc(details.catalogItemId);
+    const catalogRef = catalogItemId
+      ? db.collection("catalog").doc(catalogItemId)
+      : null;
+    const activeCatalogQuery = customAirtimeAmountKobo !== null
+      ? db.collection("catalog").where("active", "==", true)
+      : null;
     const walletRef = db.collection("wallets").doc(uid);
     const limitsRef = db.collection("walletOperationLimits").doc(uid);
 
@@ -2021,18 +2251,59 @@ export const createPurchase = onCall(
         return { transactionId: existingId, duplicate: true };
       }
 
-      const [catalogSnapshot, walletSnapshot, limitsSnapshot] =
+      const [
+        catalogSnapshot,
+        activeCatalogSnapshot,
+        walletSnapshot,
+        limitsSnapshot,
+      ] =
         await Promise.all([
-          firestoreTransaction.get(catalogRef),
+          catalogRef
+            ? firestoreTransaction.get(catalogRef)
+            : Promise.resolve(null),
+          activeCatalogQuery
+            ? firestoreTransaction.get(activeCatalogQuery)
+            : Promise.resolve(null),
           firestoreTransaction.get(walletRef),
           firestoreTransaction.get(limitsRef),
         ]);
       const userSnapshot = await firestoreTransaction.get(
         db.collection("users").doc(uid),
       );
-      const catalogData = catalogSnapshot.data();
-      const catalogItem = validateCatalogItem(catalogData, service, details);
-      const specialPrice = service === "data"
+      if (customAirtimeAmountKobo !== null) {
+        const networkIsActive = activeCatalogSnapshot?.docs.some((snapshot) => {
+          const network = snapshot.get("network");
+          return (
+            snapshot.get("service") === "airtime" &&
+            typeof network === "string" &&
+            network.toLowerCase() === details.network?.toLowerCase()
+          );
+        });
+        if (!networkIsActive) {
+          throw new HttpsError(
+            "failed-precondition",
+            "This airtime network is not currently available.",
+          );
+        }
+      }
+      const catalogData = catalogSnapshot?.data();
+      const catalogItem: CatalogItemRecord = customAirtimeAmountKobo !== null
+        ? {
+            network: details.network?.toLowerCase() ?? null,
+            service: "airtime",
+            planCode: "custom-amount",
+            name: `${details.network} custom airtime`,
+            validity: "Instant",
+            priceKobo: customAirtimeAmountKobo,
+            active: true,
+          }
+        : validateCatalogItem(catalogData, service, details);
+      const specialPrice = customAirtimeAmountKobo !== null
+        ? {
+            priceKobo: customAirtimeAmountKobo,
+            specialPriceApplied: false,
+          }
+        : service === "data"
         ? effectiveDataPrice(
             catalogData ?? {},
             readSpecialAccountStatus(userSnapshot.get("isSpecialAccount")),
@@ -2047,6 +2318,29 @@ export const createPurchase = onCall(
           "The selected option exceeds the transaction limit.",
         );
       }
+
+      const providerPhone = details.phone ??
+        normalizeProviderPhone(
+          userSnapshot.get("phoneNumber") ??
+            request.auth?.token.phone_number,
+        );
+      const providerRequest: ProviderRequest = {
+        transactionId: transactionRef.id,
+        providerRequestId,
+        service: service as ProviderRequest["service"],
+        amountKobo: purchasePriceKobo,
+        details: {
+          ...details,
+          ...(providerPhone ? { phone: providerPhone } : {}),
+        },
+        catalogItem: {
+          id: details.catalogItemId ?? "custom-airtime",
+          network: catalogItem.network,
+          planCode: catalogItem.planCode,
+          name: catalogItem.name,
+        },
+      };
+      providerAdapter.validatePurchaseRequest(providerRequest);
 
       const walletBalance = walletSnapshot.exists
         ? walletSnapshot.get("balanceKobo")
@@ -2096,8 +2390,14 @@ export const createPurchase = onCall(
         amountKobo: purchasePriceKobo,
         feeKobo: 0,
         details,
+        providerRequestId,
+        ...(providerName === "vtpass" &&
+            !details.phone &&
+            providerPhone
+          ? { providerPhone }
+          : {}),
         catalogItem: {
-          id: details.catalogItemId,
+          id: details.catalogItemId ?? "custom-airtime",
           network: catalogItem.network,
           planCode: catalogItem.planCode,
           name: catalogItem.name,
@@ -2149,12 +2449,18 @@ export const createPurchase = onCall(
           actualProviderRequest,
         );
         if (result.status === "success") {
-          await applyProviderSuccess(created.transactionId, result.reference);
+          await applyProviderSuccess(
+            created.transactionId,
+            result.reference,
+            result.providerToken,
+            result.providerUnits,
+          );
         } else if (result.status === "failed") {
           await applyProviderFailureRefund(
             created.transactionId,
             result.failureReason ?? "The provider declined this transaction.",
             result.reference,
+            result.failureCode,
           );
         }
       } catch (error) {
@@ -2178,6 +2484,107 @@ function maskAccountName(fullName: unknown): string {
     .map((part) => `${Array.from(part)[0] ?? "*"}****`)
     .join(" ");
 }
+
+async function consumeProviderVerificationLimit(uid: string): Promise<void> {
+  const db = getFirestore();
+  const now = Date.now();
+  const windowMillis = 60 * 60 * 1000;
+  const limitRef = db.collection("providerVerificationRateLimits").doc(uid);
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(limitRef);
+    const windowStart = snapshot.get("windowStartedAt");
+    const previousCount = snapshot.get("count");
+    const isCurrentWindow =
+      windowStart instanceof Timestamp &&
+      now - windowStart.toMillis() < windowMillis;
+    const count =
+      isCurrentWindow &&
+      typeof previousCount === "number" &&
+      Number.isSafeInteger(previousCount) &&
+      previousCount >= 0
+        ? previousCount
+        : 0;
+    if (count >= providerVerificationLimits.maxVerificationsPerHour) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "Too many biller checks. Try again later.",
+      );
+    }
+    transaction.set(limitRef, {
+      windowStartedAt: isCurrentWindow
+        ? windowStart
+        : Timestamp.fromMillis(now),
+      count: count + 1,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+export const verifyMeter = onCall(
+  { enforceAppCheck, secrets: vtpassSecrets },
+  async (request) => {
+    const uid = requireUid(request);
+    const details = validateDetails({
+      provider: request.data?.provider,
+      meterNumber: request.data?.meterNumber,
+      meterType: request.data?.meterType,
+    });
+    await consumeProviderVerificationLimit(uid);
+    let customerName: string | null;
+    try {
+      customerName = await getConfiguredProviderAdapter().verifyMeter({
+        network: details.provider ?? "",
+        billersCode: details.meterNumber ?? "",
+        meterType: details.meterType as "Prepaid" | "Postpaid",
+      });
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError(
+        "unavailable",
+        "Meter verification is temporarily unavailable.",
+      );
+    }
+    if (!customerName) {
+      throw new HttpsError(
+        "failed-precondition",
+        "The meter number could not be verified.",
+      );
+    }
+    return { maskedName: maskAccountName(customerName) };
+  },
+);
+
+export const verifySmartcard = onCall(
+  { enforceAppCheck, secrets: vtpassSecrets },
+  async (request) => {
+    const uid = requireUid(request);
+    const details = validateDetails({
+      provider: request.data?.provider,
+      smartcardNumber: request.data?.smartcardNumber,
+    });
+    await consumeProviderVerificationLimit(uid);
+    let customerName: string | null;
+    try {
+      customerName = await getConfiguredProviderAdapter().verifySmartcard({
+        network: details.provider ?? "",
+        billersCode: details.smartcardNumber ?? "",
+      });
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError(
+        "unavailable",
+        "Smartcard verification is temporarily unavailable.",
+      );
+    }
+    if (!customerName) {
+      throw new HttpsError(
+        "failed-precondition",
+        "The smartcard number could not be verified.",
+      );
+    }
+    return { maskedName: maskAccountName(customerName) };
+  },
+);
 
 export const lookupRecipient = onCall({ enforceAppCheck }, async (request) => {
   const uid = requireUid(request);
@@ -2548,7 +2955,7 @@ async function markTransactionNeedsReview(transactionId: string): Promise<void> 
 }
 
 export const reconcileProcessingTransactions = onSchedule(
-  "every 5 minutes",
+  { schedule: "every 5 minutes", secrets: vtpassSecrets },
   async () => {
     const db = getFirestore();
     const cutoff = Timestamp.fromMillis(Date.now() - 2 * 60 * 1000);
@@ -2566,14 +2973,22 @@ export const reconcileProcessingTransactions = onSchedule(
           snapshot.id,
           snapshot.data(),
         );
-        const result = await getProviderAdapter().checkStatus(providerRequest);
+        const result = await getConfiguredProviderAdapter().checkStatus(
+          providerRequest,
+        );
         if (result.status === "success") {
-          await applyProviderSuccess(snapshot.id, result.reference);
+          await applyProviderSuccess(
+            snapshot.id,
+            result.reference,
+            result.providerToken,
+            result.providerUnits,
+          );
         } else if (result.status === "failed") {
           await applyProviderFailureRefund(
             snapshot.id,
             result.failureReason ?? "The provider confirmed a failed transaction.",
             result.reference,
+            result.failureCode,
           );
         } else {
           await markTransactionNeedsReview(snapshot.id);
