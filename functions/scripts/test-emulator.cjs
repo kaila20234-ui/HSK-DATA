@@ -1,0 +1,71 @@
+"use strict";
+
+const { spawnSync } = require("node:child_process");
+const { existsSync, unlinkSync, writeFileSync } = require("node:fs");
+const path = require("node:path");
+
+const functionsDirectory = path.resolve(__dirname, "..");
+const secretOverridePath = path.join(functionsDirectory, ".secret.local");
+if (existsSync(secretOverridePath)) {
+  console.error(
+    "Refusing emulator tests because functions/.secret.local already exists. " +
+    "Preserve your local overrides, move that file yourself, and retry.",
+  );
+  process.exit(1);
+}
+
+const emulatorSecrets = [
+  "PAYSTACK_SECRET_KEY=sk_test_emulator_only",
+  "PAYSTACK_WEBHOOK_SIGNING_SECRET=emulator-webhook-signing-secret",
+  "VTPASS_API_KEY=emulator-vtpass-api-key",
+  "VTPASS_SECRET_KEY=emulator-vtpass-secret-key",
+  "VTPASS_PUBLIC_KEY=emulator-vtpass-public-key",
+  "ADMIN_OTP_HASH_SECRET=local-emulator-only-admin-otp-hash-secret-32",
+  "ADMIN_SMTP_HOST=localhost",
+  "ADMIN_SMTP_PORT=2525",
+  "ADMIN_SMTP_USER=emulator-user",
+  "ADMIN_SMTP_PASSWORD=emulator-password",
+  "ADMIN_SMTP_FROM=emulator@example.test",
+].join("\n") + "\n";
+
+writeFileSync(secretOverridePath, emulatorSecrets, { mode: 0o600, flag: "wx" });
+try {
+  const command = process.platform === "win32" ? "firebase.cmd" : "firebase";
+  const result = spawnSync(
+    command,
+    [
+      "emulators:exec",
+      "--project",
+      "demo-hsk-data",
+      "--config",
+      "../firebase.json",
+      "--only",
+      "auth,firestore,storage,functions",
+      process.platform === "win32"
+        ? '"node scripts/run-emulator-tests.cjs"'
+        : "node scripts/run-emulator-tests.cjs",
+    ],
+    {
+      cwd: functionsDirectory,
+      env: {
+        ...process.env,
+        APP_ENV: "staging",
+        WALLET_PROVIDER: "mock",
+        VTPASS_BASE_URL: "https://sandbox.vtpass.com/api",
+      },
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    },
+  );
+  if (result.error) {
+    console.error("Could not start Firebase Emulator Suite.");
+    process.exitCode = 1;
+  } else if (result.signal) {
+    console.error(`Firebase Emulator Suite stopped by ${result.signal}.`);
+    process.exitCode = 1;
+  } else {
+    process.exitCode = result.status ?? 1;
+  }
+} finally {
+  unlinkSync(secretOverridePath);
+}

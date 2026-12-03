@@ -34,5 +34,5 @@ jobs:
       - run: npm ci --prefix functions
       - run: npm install --global firebase-tools@15.35.0
       - run: npm --prefix functions test
+      - run: npm --prefix functions run test:emulator
       - run: npm audit --prefix functions --audit-level=high
-      - run: npm --prefix functions run test:rules
