@@ -226,6 +226,7 @@ const vtpassAlertWindowMs = 60 * 60 * 1000;
 const activeCatalogCache = createTimedCache<
   Array<{ id: string; data: Record<string, unknown> }>
 >(60_000);
+let activeCatalogRevision: string | null = null;
 const adminOtpHashSecret = defineSecret("ADMIN_OTP_HASH_SECRET");
 const adminSmtpHost = defineSecret("ADMIN_SMTP_HOST");
 const adminSmtpPort = defineSecret("ADMIN_SMTP_PORT");
@@ -1349,19 +1350,27 @@ export const getCatalog = onCall(
   }
 
   const db = getFirestore();
-  const [catalog, user] = await Promise.all([
-    activeCatalogCache.get(async () => {
-      const snapshot = await db
-        .collection("catalog")
-        .where("active", "==", true)
-        .get();
-      return snapshot.docs.map((document) => ({
-        id: document.id,
-        data: document.data(),
-      }));
-    }),
+  const [catalogRevisionSnapshot, user] = await Promise.all([
+    db.collection("catalogMeta").doc("airtimeNetworks").get(),
     db.collection("users").doc(uid).get(),
   ]);
+  const catalogRevision = catalogRevisionSnapshot.updateTime
+    ? `${catalogRevisionSnapshot.updateTime.seconds}:${catalogRevisionSnapshot.updateTime.nanoseconds}`
+    : "missing";
+  if (catalogRevision !== activeCatalogRevision) {
+    activeCatalogCache.clear();
+    activeCatalogRevision = catalogRevision;
+  }
+  const catalog = await activeCatalogCache.get(async () => {
+    const snapshot = await db
+      .collection("catalog")
+      .where("active", "==", true)
+      .get();
+    return snapshot.docs.map((document) => ({
+      id: document.id,
+      data: document.data(),
+    }));
+  });
   const isSpecialAccount = readSpecialAccountStatus(
     user.get("isSpecialAccount"),
   );
