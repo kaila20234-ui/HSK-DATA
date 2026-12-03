@@ -1,17 +1,41 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
-const { existsSync, unlinkSync, writeFileSync } = require("node:fs");
+const {
+  existsSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} = require("node:fs");
 const path = require("node:path");
 
 const functionsDirectory = path.resolve(__dirname, "..");
 const secretOverridePath = path.join(functionsDirectory, ".secret.local");
+const paramsFilePath = path.join(functionsDirectory, ".env.local");
 if (existsSync(secretOverridePath)) {
   console.error(
     "Refusing emulator tests because functions/.secret.local already exists. " +
     "Preserve your local overrides, move that file yourself, and retry.",
   );
   process.exit(1);
+}
+
+let createdParamsFile = false;
+if (existsSync(paramsFilePath)) {
+  const paramsFile = readFileSync(paramsFilePath, "utf8");
+  if (!/^FUNCTIONS_REGION\s*=\s*\S+\s*$/m.test(paramsFile)) {
+    console.error(
+      "Refusing emulator tests because functions/.env.local exists without " +
+      "a FUNCTIONS_REGION value. Preserve your local settings and add it before retrying.",
+    );
+    process.exit(1);
+  }
+} else {
+  writeFileSync(paramsFilePath, "FUNCTIONS_REGION=us-central1\n", {
+    mode: 0o600,
+    flag: "wx",
+  });
+  createdParamsFile = true;
 }
 
 const emulatorSecrets = [
@@ -69,4 +93,5 @@ try {
   }
 } finally {
   unlinkSync(secretOverridePath);
+  if (createdParamsFile) unlinkSync(paramsFilePath);
 }
