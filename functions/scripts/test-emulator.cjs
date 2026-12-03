@@ -23,18 +23,25 @@ if (existsSync(secretOverridePath)) {
 let createdParamsFile = false;
 if (existsSync(paramsFilePath)) {
   const paramsFile = readFileSync(paramsFilePath, "utf8");
-  if (!/^FUNCTIONS_REGION\s*=\s*\S+\s*$/m.test(paramsFile)) {
+  if (
+    !/^FUNCTIONS_REGION\s*=\s*\S+\s*$/m.test(paramsFile) ||
+    !/^APP_ENV\s*=\s*staging\s*$/m.test(paramsFile)
+  ) {
     console.error(
-      "Refusing emulator tests because functions/.env.local exists without " +
-      "a FUNCTIONS_REGION value. Preserve your local settings and add it before retrying.",
+      "Refusing emulator tests because functions/.env.local must set " +
+      "FUNCTIONS_REGION and APP_ENV=staging. Preserve your local settings and correct them before retrying.",
     );
     process.exit(1);
   }
 } else {
-  writeFileSync(paramsFilePath, "FUNCTIONS_REGION=us-central1\n", {
-    mode: 0o600,
-    flag: "wx",
-  });
+  writeFileSync(
+    paramsFilePath,
+    "APP_ENV=staging\nFUNCTIONS_REGION=us-central1\n",
+    {
+      mode: 0o600,
+      flag: "wx",
+    },
+  );
   createdParamsFile = true;
 }
 
@@ -52,8 +59,13 @@ const emulatorSecrets = [
   "ADMIN_SMTP_FROM=emulator@example.test",
 ].join("\n") + "\n";
 
-writeFileSync(secretOverridePath, emulatorSecrets, { mode: 0o600, flag: "wx" });
+let createdSecretFile = false;
 try {
+  writeFileSync(secretOverridePath, emulatorSecrets, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  createdSecretFile = true;
   const command = process.platform === "win32" ? "firebase.cmd" : "firebase";
   const result = spawnSync(
     command,
@@ -92,6 +104,6 @@ try {
     process.exitCode = result.status ?? 1;
   }
 } finally {
-  unlinkSync(secretOverridePath);
+  if (createdSecretFile) unlinkSync(secretOverridePath);
   if (createdParamsFile) unlinkSync(paramsFilePath);
 }
