@@ -52,6 +52,7 @@ try {
         APP_ENV: "staging",
         WALLET_PROVIDER: "mock",
         VTPASS_BASE_URL: "https://sandbox.vtpass.com/api",
+        FUNCTIONS_REGION: "us-central1",
       },
       stdio: "inherit",
       shell: process.platform === "win32",
